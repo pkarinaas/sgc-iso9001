@@ -259,4 +259,150 @@ describe('AuthService & Multi-Role Helpers', () => {
     expect(service.currentUser()).toBeNull();
     expect(router.navigate).toHaveBeenCalledWith(['/login']);
   });
+
+  describe('signIn active status verification', () => {
+    it('should retain session and load profile when user is active', async () => {
+      vi.spyOn(supabase.auth, 'signInWithPassword').mockResolvedValueOnce({
+        data: { session: mockSession, user: mockSession.user },
+        error: null,
+      } as never);
+      const signOutSpy = vi.spyOn(supabase.auth, 'signOut');
+
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 1,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+          },
+        },
+        user_roles: {
+          data: [{ role_id: 1, roles: { id: 1, name: 'ADMIN' } }],
+        },
+      });
+
+      const result = await service.signIn('usuario@empresa.com', 'secret123');
+
+      expect(result.session).toBe(mockSession);
+      expect(result.error).toBeNull();
+      expect(result.inactiveAccount).toBeUndefined();
+      expect(signOutSpy).not.toHaveBeenCalled();
+      expect(service.isAuthenticated()).toBe(true);
+      expect(service.currentUser()?.is_active).toBe(true);
+      expect(service.userRoles()).toEqual(['ADMIN']);
+    });
+
+    it('should sign out immediately and flag inactiveAccount when is_active is false', async () => {
+      vi.spyOn(supabase.auth, 'signInWithPassword').mockResolvedValueOnce({
+        data: { session: mockSession, user: mockSession.user },
+        error: null,
+      } as never);
+      const signOutSpy = vi.spyOn(supabase.auth, 'signOut').mockResolvedValueOnce({ error: null });
+
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'inactivo@empresa.com',
+            full_name: 'Usuario Inactivo',
+            role_id: 5,
+            is_active: false,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: [],
+          },
+        },
+        user_roles: {
+          data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }],
+        },
+      });
+
+      const result = await service.signIn('inactivo@empresa.com', 'secret123');
+
+      expect(signOutSpy).toHaveBeenCalledOnce();
+      expect(result).toEqual({
+        session: null,
+        error: null,
+        inactiveAccount: true,
+        reason: 'INACTIVE_ACCOUNT',
+      });
+      expect(service.session()).toBeNull();
+      expect(service.isAuthenticated()).toBe(false);
+      expect(service.currentUser()).toBeNull();
+      expect(service.userRoles()).toEqual([]);
+      expect(router.navigate).not.toHaveBeenCalled();
+    });
+
+    it('should sign out and flag inactiveAccount when profile query fails or returns null', async () => {
+      vi.spyOn(supabase.auth, 'signInWithPassword').mockResolvedValueOnce({
+        data: { session: mockSession, user: mockSession.user },
+        error: null,
+      } as never);
+      const signOutSpy = vi.spyOn(supabase.auth, 'signOut').mockResolvedValueOnce({ error: null });
+
+      mockSupabaseTables({
+        users: {
+          data: null,
+          error: { message: 'Row not found' },
+        },
+      });
+
+      const result = await service.signIn('sinperfil@empresa.com', 'secret123');
+
+      expect(signOutSpy).toHaveBeenCalledOnce();
+      expect(result).toEqual({
+        session: null,
+        error: null,
+        inactiveAccount: true,
+        reason: 'INACTIVE_ACCOUNT',
+      });
+      expect(service.session()).toBeNull();
+      expect(service.currentUser()).toBeNull();
+    });
+
+    it('should refresh cached profile and clear cached roles when account is deactivated', async () => {
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 1,
+            is_active: true,
+            created_at: '',
+            assigned_processes: ['calidad'],
+          },
+        },
+        user_roles: {
+          data: [{ role_id: 1, roles: { id: 1, name: 'ADMIN' } }],
+        },
+      });
+
+      const activeProfile = await service.getCurrentUserProfile();
+      expect(activeProfile?.is_active).toBe(true);
+      expect(service.userRoles()).toEqual(['ADMIN']);
+
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 1,
+            is_active: false,
+            created_at: '',
+            assigned_processes: ['calidad'],
+          },
+        },
+      });
+
+      const refreshed = await service.getCurrentUserProfile(true);
+      expect(refreshed?.is_active).toBe(false);
+      expect(service.currentUser()).toBeNull();
+      expect(service.userRoles()).toEqual([]);
+    });
+  });
 });
