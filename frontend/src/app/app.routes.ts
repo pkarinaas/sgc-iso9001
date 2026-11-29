@@ -1,5 +1,6 @@
 import { Routes } from '@angular/router';
 import { authGuard } from './core/guards/auth.guard';
+import { roleGuard } from './core/guards/role.guard';
 import { AppLayoutComponent } from './core/layout/app-layout/app-layout.component';
 import { LoginComponent } from './features/auth/login/login';
 import { UserListComponent } from './features/users/user-list/user-list';
@@ -24,6 +25,15 @@ export const routes: Routes = [
       {
         path: 'users',
         component: UserListComponent,
+      },
+      {
+        path: 'processes',
+        canActivate: [authGuard, roleGuard],
+        data: { roles: ['ADMIN'] },
+        loadComponent: () =>
+          import('./features/processes/process-list/process-list.component').then(
+            (m) => m.ProcessListComponent,
+          ),
       },
       {
         path: 'documents',

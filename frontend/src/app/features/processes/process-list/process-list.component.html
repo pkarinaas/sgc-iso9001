@@ -1,0 +1,288 @@
+<p-toast />
+
+<section class="process-list-page">
+  <!-- Page header -->
+  <header class="process-list-header">
+    <div class="process-list-header__titles">
+      <h1 class="process-list-header__title">Gestión de Procesos</h1>
+      <p class="process-list-header__subtitle">
+        Administración de procesos del Laboratorio
+      </p>
+    </div>
+
+    <button
+      id="btn-new-process"
+      type="button"
+      pButton
+      class="btn-new-process"
+      (click)="openCreateDialog()"
+    >
+      <i class="pi pi-plus" pButtonIcon></i>
+      <span pButtonLabel>Nuevo Proceso</span>
+    </button>
+  </header>
+
+  <!-- Error banner -->
+  @if (processService.error()) {
+    <div class="process-list-error" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+      {{ processService.error() }}
+    </div>
+  }
+
+  <!-- Data table -->
+  <div class="process-list-table-card">
+    <p-table
+      #processesTable
+      [value]="filteredProcesses()"
+      [loading]="processService.loading()"
+      [paginator]="true"
+      [rows]="10"
+      [rowsPerPageOptions]="[10, 25, 50]"
+      [showCurrentPageReport]="true"
+      currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} procesos"
+      styleClass="p-datatable-striped p-datatable-gridlines"
+    >
+      <!-- Caption: text search + status dropdown -->
+      <ng-template #caption>
+        <div class="process-list-filters">
+          <p-iconfield class="process-list-filters__search">
+            <p-inputicon styleClass="pi pi-search" />
+            <input
+              id="input-process-search"
+              pInputText
+              pSize="small"
+              type="text"
+              [value]="globalFilterValue"
+              (input)="onSearchChange($event)"
+              placeholder="Buscar por nombre"
+              aria-label="Buscar proceso"
+            />
+          </p-iconfield>
+
+          <p-select
+            id="select-process-status-filter"
+            size="small"
+            [options]="statusOptions"
+            [(ngModel)]="selectedStatus"
+            (onChange)="onStatusFilterChange($event.value)"
+            optionLabel="label"
+            optionValue="value"
+            placeholder="Todos los estados"
+            [showClear]="true"
+            class="process-list-filters__select"
+          />
+        </div>
+      </ng-template>
+
+      <!-- Column headers -->
+      <ng-template #header>
+        <tr>
+          <th pSortableColumn="name">Nombre <p-sort-icon field="name" /></th>
+          <th pSortableColumn="code">Código <p-sort-icon field="code" /></th>
+          <th>Descripción</th>
+          <th pSortableColumn="is_active">Estado <p-sort-icon field="is_active" /></th>
+          <th pSortableColumn="created_at">
+            Fecha de Creación <p-sort-icon field="created_at" />
+          </th>
+          <th class="col-actions">Acciones</th>
+        </tr>
+      </ng-template>
+
+      <!-- Row body -->
+      <ng-template #body let-process>
+        <tr>
+          <td class="font-medium text-slate-800">{{ process.name }}</td>
+
+          <td>
+            <span class="process-code">{{ process.code }}</span>
+          </td>
+
+          <td class="process-description-cell">
+            {{ process.description || '—' }}
+          </td>
+
+          <td>
+            @if (process.is_active) {
+              <span class="sgc-status sgc-status--active">
+                <span class="sgc-status__dot"></span>
+                Activo
+              </span>
+            } @else {
+              <span class="sgc-status sgc-status--inactive">
+                <span class="sgc-status__dot"></span>
+                Inactivo
+              </span>
+            }
+          </td>
+
+          <td>{{ process.created_at | date: 'dd/MM/yyyy' }}</td>
+
+          <td class="col-actions">
+            <div class="process-actions-group">
+              <button
+                [id]="'btn-edit-process-' + process.id"
+                type="button"
+                pButton
+                [text]="true"
+                [rounded]="true"
+                severity="info"
+                pTooltip="Editar proceso"
+                tooltipPosition="top"
+                aria-label="Editar proceso"
+                (click)="openEditDialog(process)"
+              >
+                <i class="pi pi-pencil"></i>
+              </button>
+
+              @if (process.is_active) {
+                <button
+                  [id]="'btn-deactivate-process-' + process.id"
+                  type="button"
+                  pButton
+                  [text]="true"
+                  [rounded]="true"
+                  severity="warn"
+                  pTooltip="Inactivar proceso"
+                  tooltipPosition="top"
+                  aria-label="Inactivar proceso"
+                  (click)="onToggleStatus(process)"
+                >
+                  <i class="pi pi-ban"></i>
+                </button>
+              } @else {
+                <button
+                  [id]="'btn-activate-process-' + process.id"
+                  type="button"
+                  pButton
+                  [text]="true"
+                  [rounded]="true"
+                  severity="success"
+                  pTooltip="Activar proceso"
+                  tooltipPosition="top"
+                  aria-label="Activar proceso"
+                  (click)="onToggleStatus(process)"
+                >
+                  <i class="pi pi-check-circle"></i>
+                </button>
+              }
+
+              <button
+                [id]="'btn-delete-process-' + process.id"
+                type="button"
+                pButton
+                [text]="true"
+                [rounded]="true"
+                severity="danger"
+                pTooltip="Eliminar proceso"
+                tooltipPosition="top"
+                aria-label="Eliminar proceso"
+                [disabled]="checkingDeleteId() === process.id"
+                (click)="onDeleteProcess(process)"
+              >
+                <i class="pi pi-trash"></i>
+              </button>
+            </div>
+          </td>
+        </tr>
+      </ng-template>
+
+      <!-- Empty state -->
+      <ng-template #emptymessage>
+        <tr>
+          <td colspan="6" class="process-list-empty">
+            <i class="pi pi-inbox process-list-empty__icon" aria-hidden="true"></i>
+            <p>No se encontraron procesos registrados con los filtros seleccionados.</p>
+          </td>
+        </tr>
+      </ng-template>
+    </p-table>
+  </div>
+
+  <p-confirmdialog [style]="{ width: '450px' }" />
+</section>
+
+<!-- Create / Edit Process Dialog -->
+<p-dialog
+  [(visible)]="isDialogVisible"
+  [modal]="true"
+  [draggable]="false"
+  [resizable]="false"
+  [style]="{ width: '460px' }"
+  [header]="isEditMode() ? 'Editar Proceso' : 'Nuevo Proceso'"
+  [closable]="true"
+  (onHide)="closeDialog()"
+>
+  <form [formGroup]="processForm" (ngSubmit)="saveProcess()" class="process-form">
+    <!-- Process Name -->
+    <div class="process-form-field">
+      <label for="input-process-name" class="process-form-label">
+        Nombre del Proceso <span class="required-mark">*</span>
+      </label>
+      <input
+        id="input-process-name"
+        type="text"
+        pInputText
+        formControlName="name"
+        placeholder="Ej. Hematología Especial"
+        class="w-full"
+        [class.ng-invalid]="processForm.controls.name.invalid && processForm.controls.name.touched"
+      />
+      @if (processForm.controls.name.invalid && processForm.controls.name.touched) {
+        <small class="process-form-error">
+          @if (processForm.controls.name.errors?.['required']) {
+            El nombre del proceso es obligatorio.
+          } @else if (processForm.controls.name.errors?.['maxlength']) {
+            El nombre no puede superar los 100 caracteres.
+          }
+        </small>
+      }
+    </div>
+
+    <!-- Description -->
+    <div class="process-form-field">
+      <label for="input-process-description" class="process-form-label">Descripción</label>
+      <textarea
+        id="input-process-description"
+        pTextarea
+        rows="3"
+        formControlName="description"
+        placeholder="Descripción breve del alcance del proceso (opcional)"
+        class="w-full"
+        [class.ng-invalid]="
+          processForm.controls.description.invalid && processForm.controls.description.touched
+        "
+      ></textarea>
+      @if (processForm.controls.description.invalid && processForm.controls.description.touched) {
+        <small class="process-form-error">
+          La descripción no puede superar los 250 caracteres.
+        </small>
+      }
+    </div>
+
+    <!-- Actions -->
+    <div class="process-form-actions">
+      <button
+        id="btn-process-cancel"
+        type="button"
+        pButton
+        [text]="true"
+        severity="secondary"
+        (click)="closeDialog()"
+        [disabled]="isSaving()"
+      >
+        <span pButtonLabel>Cancelar</span>
+      </button>
+      <button
+        id="btn-process-save"
+        type="submit"
+        pButton
+        severity="primary"
+        [loading]="isSaving()"
+        [disabled]="processForm.invalid || isSaving()"
+      >
+        <span pButtonLabel>Guardar</span>
+      </button>
+    </div>
+  </form>
+</p-dialog>
