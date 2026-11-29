@@ -35,7 +35,9 @@ import { DashboardComponent } from './dashboard.component';
 import { AuthService } from '../../core/services/auth.service';
 import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
+import { ProcessService } from '../../core/services/process.service';
 import type { Document } from '../../core/models/document.model';
+import type { Process } from '../../core/models/process.model';
 import type { User } from '../../core/models/user.model';
 import type { DashboardMetrics } from '../../core/models/dashboard.model';
 
@@ -155,7 +157,24 @@ describe('DashboardComponent', () => {
     getDashboardMetrics: ReturnType<typeof vi.fn>;
   };
 
+  let mockProcessService: {
+    getProcesses: ReturnType<typeof vi.fn>;
+    getProcessLabel: ReturnType<typeof vi.fn>;
+  };
+
   beforeEach(async () => {
+    const catalogProcesses: Process[] = [
+      {
+        id: 'proc-1',
+        code: 'quimica_clinica',
+        name: 'Química Clínica',
+        description: null,
+        is_active: true,
+        created_at: '',
+        updated_at: '',
+      },
+    ];
+
     mockAuthService = {
       getCurrentUserProfile: vi.fn().mockResolvedValue({ ...mockUser }),
     };
@@ -173,6 +192,15 @@ describe('DashboardComponent', () => {
       getDashboardMetrics: vi.fn().mockResolvedValue({ ...mockMetrics }),
     };
 
+    mockProcessService = {
+      getProcesses: vi.fn().mockResolvedValue(catalogProcesses),
+      getProcessLabel: vi.fn((code: string | null | undefined, fallback = 'General') => {
+        if (!code) return fallback;
+        const found = catalogProcesses.find((p) => p.code === code.toLowerCase());
+        return found ? found.name : code;
+      }),
+    };
+
     await TestBed.configureTestingModule({
       imports: [DashboardComponent],
       providers: [
@@ -180,6 +208,7 @@ describe('DashboardComponent', () => {
         { provide: AuthService, useValue: mockAuthService },
         { provide: DocumentService, useValue: mockDocumentService },
         { provide: DashboardService, useValue: mockDashboardService },
+        { provide: ProcessService, useValue: mockProcessService },
       ],
     }).compileComponents();
 

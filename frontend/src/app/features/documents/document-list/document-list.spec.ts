@@ -33,6 +33,7 @@ import { DocumentListComponent } from './document-list';
 import { AuthService } from '../../../core/services/auth.service';
 import { AuditReportService } from '../../../core/services/audit-report.service';
 import { DocumentService } from '../../../core/services/document.service';
+import { ProcessService } from '../../../core/services/process.service';
 import type { Document, DriveSyncSnapshot } from '../../../core/models/document.model';
 
 describe('DocumentListComponent', () => {
@@ -83,6 +84,66 @@ describe('DocumentListComponent', () => {
     downloadWatermarkedDocument: vi.fn().mockResolvedValue(undefined),
   };
 
+  const mockProcesses = [
+    {
+      id: 'proc-1',
+      code: 'quimica_clinica',
+      name: 'Química Clínica',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-2',
+      code: 'hematologia',
+      name: 'Hematología',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-3',
+      code: 'legacy_inactivo',
+      name: 'Proceso Histórico Inactivo',
+      description: null,
+      is_active: false,
+      created_at: '',
+      updated_at: '',
+    },
+  ];
+
+  const mockProcessService = {
+    processes: signal(mockProcesses),
+    activeProcesses: signal(mockProcesses.filter((p) => p.is_active)),
+    loading: signal<boolean>(false),
+    getProcesses: vi.fn().mockResolvedValue(mockProcesses),
+    getProcessLabel: vi.fn((code: string | null | undefined, fallback = 'N/A') => {
+      if (!code) return fallback;
+      const found = mockProcesses.find((p) => p.code === code);
+      return found ? found.name : code;
+    }),
+    getSelectableProcesses: vi.fn((assigned: readonly string[] = []) => {
+      const active = mockProcesses.filter((p) => p.is_active);
+      const extras = assigned
+        .filter((code) => !active.some((p) => p.code === code))
+        .map(
+          (code) =>
+            mockProcesses.find((p) => p.code === code) ?? {
+              id: code,
+              code,
+              name: code,
+              description: null,
+              is_active: false,
+              created_at: '',
+              updated_at: '',
+            },
+        );
+      return [...active, ...extras];
+    }),
+  };
+
   const mockAuditReportService = {
     getDocumentHistory: vi.fn().mockResolvedValue([]),
   };
@@ -130,6 +191,7 @@ describe('DocumentListComponent', () => {
         { provide: AuthService, useValue: mockAuthService },
         { provide: AuditReportService, useValue: mockAuditReportService },
         { provide: DocumentService, useValue: mockDocumentService },
+        { provide: ProcessService, useValue: mockProcessService },
         { provide: MessageService, useValue: mockMessageService },
       ],
     })
@@ -989,6 +1051,30 @@ describe('DocumentListComponent', () => {
         component.closeEditDocumentModal();
         expect(component.isEditModalVisible).toBe(false);
         expect(component.editingDocument).toBeNull();
+      });
+
+      it('should populate uploadProcessOptions with active processes, preserve inactive processes on edit, and resolve process labels dynamically', () => {
+        expect(mockProcessService.getProcesses).toHaveBeenCalledWith(true);
+        expect(component.uploadProcessOptions().map((p) => p.code)).toEqual([
+          'quimica_clinica',
+          'hematologia',
+        ]);
+        expect(component.getProcessAreaLabel('quimica_clinica')).toBe('Química Clínica');
+        expect(component.getProcessAreaLabel('legacy_inactivo')).toBe(
+          'Proceso Histórico Inactivo',
+        );
+        expect(component.getProcessAreaLabel('codigo_custom')).toBe('codigo_custom');
+        expect(component.getProcessAreaLabel(null)).toBe('N/A');
+
+        component.openEditDocumentModal({
+          ...mockDocuments[0],
+          process_area: 'legacy_inactivo',
+        });
+        expect(component.editProcessOptions().map((p) => p.code)).toEqual([
+          'quimica_clinica',
+          'hematologia',
+          'legacy_inactivo',
+        ]);
       });
 
       it('should validate required fields in editDocumentForm', () => {

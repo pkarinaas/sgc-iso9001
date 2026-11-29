@@ -203,4 +203,27 @@ describe('ProcessService', () => {
     await service.deleteProcess('proc-2', 'hematologia');
     expect(deleteEqSpy).toHaveBeenCalledWith('id', 'proc-2');
   });
+
+  it('should expose activeProcesses, resolve labels, and merge inactive/legacy assigned codes', async () => {
+    vi.spyOn(supabase, 'from').mockReturnValue({
+      select: vi.fn().mockReturnValue({
+        order: vi.fn().mockResolvedValue({ data: mockProcesses, error: null }),
+      }),
+    } as never);
+
+    await service.getProcesses(true);
+
+    expect(service.activeProcesses()).toEqual([mockProcesses[0]]);
+    expect(service.getProcessLabel('bacteriologia')).toBe('Bacteriología');
+    expect(service.getProcessLabel('hematologia')).toBe('Hematología');
+    expect(service.getProcessLabel('legacy_area')).toBe('legacy_area');
+    expect(service.getProcessLabel(null)).toBe('N/A');
+
+    expect(service.getSelectableProcesses()).toEqual([mockProcesses[0]]);
+
+    const merged = service.getSelectableProcesses(['bacteriologia', 'hematologia', 'legacy_area']);
+    expect(merged.map((p) => p.code)).toEqual(['bacteriologia', 'hematologia', 'legacy_area']);
+    expect(merged.find((p) => p.code === 'hematologia')?.name).toBe('Hematología');
+    expect(merged.find((p) => p.code === 'legacy_area')?.name).toBe('legacy_area');
+  });
 });

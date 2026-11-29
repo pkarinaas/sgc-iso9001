@@ -21,10 +21,7 @@ import {
   type AuditRecord,
 } from '../../../core/services/audit-report.service';
 import { UserService } from '../../../core/services/user.service';
-import {
-  PROCESS_AREAS,
-  type ProcessAreaOption,
-} from '../../../core/constants/process-area.constant';
+import { ProcessService } from '../../../core/services/process.service';
 import {
   AUDIT_ACTION_OPTIONS,
   formatAuditActor,
@@ -68,6 +65,7 @@ export interface DropdownOption<T = string | null> {
 export class AuditReportsComponent implements OnInit {
   private readonly auditReportService = inject(AuditReportService);
   private readonly userService = inject(UserService);
+  private readonly processService = inject(ProcessService);
   private readonly messageService = inject(MessageService);
 
   /** Active tab inside Audit Reports ('acknowledgements' | 'auditLogs'). */
@@ -108,11 +106,8 @@ export class AuditReportsComponent implements OnInit {
   logDateFrom: Date | null = null;
   logDateTo: Date | null = null;
 
-  /** Area dropdown filter options. */
-  areaOptions: DropdownOption[] = [
-    { label: 'Todos los Procesos', value: null },
-    ...PROCESS_AREAS.map((a: ProcessAreaOption) => ({ label: a.label, value: a.value })),
-  ];
+  /** Process dropdown filter options loaded dynamically from ProcessService. */
+  areaOptions: DropdownOption[] = [{ label: 'Todos los Procesos', value: null }];
 
   /** User dropdown filter options. */
   userOptions: DropdownOption[] = [{ label: 'Todos los usuarios', value: null }];
@@ -167,14 +162,24 @@ export class AuditReportsComponent implements OnInit {
           ? this.auditReportService.getAuditLogs().catch(() => [])
           : Promise.resolve<AuditLogEntry[]>([]);
 
-      const [records, logs] = await Promise.all([
+      const [records, logs, processes] = await Promise.all([
         this.auditReportService.getAuditRecords(),
         fetchAuditLogsPromise,
+        this.processService.getProcesses(true).catch(() => []),
         this.userService.loadUsers().catch(() => undefined),
-      ]).then(([ackRecords, auditEntries]) => [ackRecords, auditEntries] as const);
+      ]).then(
+        ([ackRecords, auditEntries, catalogProcesses]) =>
+          [ackRecords, auditEntries, catalogProcesses] as const,
+      );
 
       this.allRecords.set(records);
       this.allAuditLogs.set(logs);
+      const processItems =
+        processes.length > 0 ? processes : this.processService.processes();
+      this.areaOptions = [
+        { label: 'Todos los Procesos', value: null },
+        ...processItems.map((process) => ({ label: process.name, value: process.code })),
+      ];
       this.populateUserOptions(records, logs);
       this.applyFilters();
       this.applyAuditLogFilters();
@@ -312,16 +317,10 @@ export class AuditReportsComponent implements OnInit {
   }
 
   /**
-   * Formats a process area identifier into its human-readable Spanish name.
+   * Formats a process identifier into its Spanish name.
    */
   getProcessAreaLabel(area: string | null | undefined): string {
-    if (!area) return 'N/A';
-    const found = PROCESS_AREAS.find(
-      (p) =>
-        p.value.toLowerCase() === area.toLowerCase() ||
-        p.label.toLowerCase() === area.toLowerCase(),
-    );
-    return found ? found.label : area;
+    return this.processService.getProcessLabel(area, 'N/A');
   }
 
   /**

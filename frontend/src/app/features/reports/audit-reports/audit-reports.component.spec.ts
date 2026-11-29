@@ -39,8 +39,10 @@ import {
   type AuditRecord,
 } from '../../../core/services/audit-report.service';
 import { UserService } from '../../../core/services/user.service';
+import { ProcessService } from '../../../core/services/process.service';
 import { sanitizeForPdf } from '../../../core/utils/audit-format.util';
 import type { User } from '../../../core/models/user.model';
+import type { Process } from '../../../core/models/process.model';
 
 describe('AuditReportsComponent', () => {
   let component: AuditReportsComponent;
@@ -178,10 +180,37 @@ describe('AuditReportsComponent', () => {
     loadUsers: ReturnType<typeof vi.fn>;
   };
 
+  let mockProcessService: {
+    processes: ReturnType<typeof signal<Process[]>>;
+    getProcesses: ReturnType<typeof vi.fn>;
+    getProcessLabel: ReturnType<typeof vi.fn>;
+  };
+
   let mockMessageService: MessageService;
 
   beforeEach(async () => {
     vi.clearAllMocks();
+
+    const catalogProcesses: Process[] = [
+      {
+        id: 'proc-1',
+        code: 'quimica_clinica',
+        name: 'Química Clínica',
+        description: null,
+        is_active: true,
+        created_at: '',
+        updated_at: '',
+      },
+      {
+        id: 'proc-2',
+        code: 'hematologia',
+        name: 'Hematología',
+        description: null,
+        is_active: true,
+        created_at: '',
+        updated_at: '',
+      },
+    ];
 
     mockAuditReportService = {
       getAuditRecords: vi.fn().mockResolvedValue(mockAuditRecords),
@@ -198,6 +227,20 @@ describe('AuditReportsComponent', () => {
       loadUsers: vi.fn().mockResolvedValue(undefined),
     };
 
+    mockProcessService = {
+      processes: signal(catalogProcesses),
+      getProcesses: vi.fn().mockResolvedValue(catalogProcesses),
+      getProcessLabel: vi.fn((code: string | null | undefined, fallback = 'N/A') => {
+        if (!code) return fallback;
+        const found = catalogProcesses.find(
+          (p) =>
+            p.code.toLowerCase() === code.toLowerCase() ||
+            p.name.toLowerCase() === code.toLowerCase(),
+        );
+        return found ? found.name : code;
+      }),
+    };
+
     mockMessageService = new MessageService();
     vi.spyOn(mockMessageService, 'add');
 
@@ -207,6 +250,7 @@ describe('AuditReportsComponent', () => {
         provideNoopAnimations(),
         { provide: AuditReportService, useValue: mockAuditReportService },
         { provide: UserService, useValue: mockUserService },
+        { provide: ProcessService, useValue: mockProcessService },
         { provide: MessageService, useValue: mockMessageService },
       ],
     })
@@ -418,7 +462,12 @@ describe('AuditReportsComponent', () => {
   });
 
   describe('Helper methods', () => {
-    it('should format process area labels correctly', () => {
+    it('should populate areaOptions dynamically and format process area labels from ProcessService', () => {
+      expect(component.areaOptions).toEqual([
+        { label: 'Todos los Procesos', value: null },
+        { label: 'Química Clínica', value: 'quimica_clinica' },
+        { label: 'Hematología', value: 'hematologia' },
+      ]);
       expect(component.getProcessAreaLabel('quimica_clinica')).toBe('Química Clínica');
       expect(component.getProcessAreaLabel(null)).toBe('N/A');
     });

@@ -1,4 +1,4 @@
-import { Injectable, signal } from '@angular/core';
+import { computed, Injectable, signal } from '@angular/core';
 import { supabase } from '../supabase/supabase.client';
 import type { Process, ProcessPayload, ProcessUsageCount } from '../models/process.model';
 
@@ -14,6 +14,11 @@ export class ProcessService {
 
   /** Reactive read-only list of loaded laboratory processes. */
   readonly processes = this._processes.asReadonly();
+
+  /** Reactive read-only list of active laboratory processes for creation selectors. */
+  readonly activeProcesses = computed<Process[]>(() =>
+    this._processes().filter((process) => process.is_active),
+  );
 
   /** Reactive loading flag for process catalog requests. */
   readonly loading = this._loading.asReadonly();
@@ -181,9 +186,7 @@ export class ProcessService {
     if (documentsCount > 0 || usersCount > 0) {
       const associations: string[] = [];
       if (documentsCount > 0) {
-        associations.push(
-          `${documentsCount} ${documentsCount === 1 ? 'documento' : 'documentos'}`,
-        );
+        associations.push(`${documentsCount} ${documentsCount === 1 ? 'documento' : 'documentos'}`);
       }
       if (usersCount > 0) {
         associations.push(`${usersCount} ${usersCount === 1 ? 'usuario' : 'usuarios'}`);
@@ -200,6 +203,65 @@ export class ProcessService {
     }
 
     this._processes.update((list) => list.filter((item) => item.id !== id));
+  }
+
+  /**
+   * Resolves a process `code` to its name, including fallback to the raw value when unknown or to `fallback` when empty.
+   */
+  getProcessLabel(code: string | null | undefined, fallback = 'N/A'): string {
+    const trimmed = code?.trim();
+    if (!trimmed) {
+      return fallback;
+    }
+
+    const normalized = trimmed.toLowerCase();
+    const match = this._processes().find(
+      (process) =>
+        process.code.toLowerCase() === normalized || process.name.toLowerCase() === normalized,
+    );
+    return match ? match.name : trimmed;
+  }
+
+  /**
+   * Returns active processes merged with any inactive or legacy assigned process codes
+   * so edit modals always render process names or fallback slugs instead of raw slugs or blank chips.
+   */
+  getSelectableProcesses(assignedCodes: readonly (string | null | undefined)[] = []): Process[] {
+    const active = this.activeProcesses();
+    const seenCodes = new Set(active.map((process) => process.code.toLowerCase()));
+    const extras: Process[] = [];
+
+    for (const rawCode of assignedCodes) {
+      const code = rawCode?.trim();
+      if (!code) {
+        continue;
+      }
+
+      const normalized = code.toLowerCase();
+      if (seenCodes.has(normalized)) {
+        continue;
+      }
+      seenCodes.add(normalized);
+
+      const catalogMatch = this._processes().find(
+        (process) => process.code.toLowerCase() === normalized,
+      );
+      if (catalogMatch) {
+        extras.push(catalogMatch);
+      } else {
+        extras.push({
+          id: code,
+          code,
+          name: code,
+          description: null,
+          is_active: false,
+          created_at: '',
+          updated_at: '',
+        });
+      }
+    }
+
+    return extras.length > 0 ? [...active, ...extras] : active;
   }
 
   private formatMutationError(

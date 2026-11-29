@@ -47,13 +47,14 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { AuthService } from '../../../core/services/auth.service';
 import { DocumentService } from '../../../core/services/document.service';
+import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
 import type {
   Document,
   DocumentStatus,
   DriveSyncSnapshot,
 } from '../../../core/models/document.model';
-import { PROCESS_AREAS } from '../../../core/constants/process-area.constant';
+import type { Process } from '../../../core/models/process.model';
 
 interface DateRangeFilter {
   start: Date | null;
@@ -113,6 +114,7 @@ export interface FileSelectionEvent {
 export class DocumentListComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly documentService = inject(DocumentService);
+  readonly processService = inject(ProcessService);
 
   private readonly _currentUserRoles = signal<string[] | null>(null);
 
@@ -270,8 +272,17 @@ export class DocumentListComponent implements OnInit {
   /** Maximum allowed PDF file size in bytes (5 MB). */
   static readonly MAX_FILE_SIZE_BYTES = 5_242_880;
 
-  /** Available process/area options for document categorization. */
-  readonly processAreaOptions = PROCESS_AREAS;
+  /** Process code of the document currently opened in the edit modal. */
+  private readonly editingDocumentProcess = signal<string | null>(null);
+
+  /** Active processes available when uploading a new document. */
+  readonly uploadProcessOptions = computed<Process[]>(() => this.processService.activeProcesses());
+
+  /** Process options available when editing an existing document (preserving inactive assignments). */
+  readonly editProcessOptions = computed<Process[]>(() => {
+    const currentCode = this.editingDocumentProcess();
+    return this.processService.getSelectableProcesses(currentCode ? [currentCode] : []);
+  });
 
   // Reactive form for uploading new document
 
@@ -396,7 +407,10 @@ export class DocumentListComponent implements OnInit {
       const legacyRole = await this.authService.getUserRole();
       this.currentUserRoles = legacyRole ? [legacyRole] : [];
     }
-    await this.documentService.loadDocuments();
+    await Promise.all([
+      this.documentService.loadDocuments(),
+      this.processService.getProcesses(true).catch(() => []),
+    ]);
     this.resumePendingDriveSyncPolling();
   }
 
@@ -462,9 +476,7 @@ export class DocumentListComponent implements OnInit {
    * @returns Formatted label.
    */
   getProcessAreaLabel(area: string | null | undefined): string {
-    if (!area) return 'N/A';
-    const found = this.processAreaOptions.find((p) => p.value === area);
-    return found ? found.label : area;
+    return this.processService.getProcessLabel(area, 'N/A');
   }
 
   /**
@@ -828,6 +840,7 @@ export class DocumentListComponent implements OnInit {
    */
   openEditDocumentModal(doc: Document): void {
     this.editingDocument = doc;
+    this.editingDocumentProcess.set(doc.process_area ?? null);
     this.editDocumentForm.reset();
     this.editDocumentForm.patchValue({
       title: doc.title,
@@ -843,6 +856,7 @@ export class DocumentListComponent implements OnInit {
   closeEditDocumentModal(): void {
     this.isEditModalVisible = false;
     this.editingDocument = null;
+    this.editingDocumentProcess.set(null);
     this.editDocumentForm.reset();
   }
 
