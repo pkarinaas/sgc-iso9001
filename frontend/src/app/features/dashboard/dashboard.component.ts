@@ -193,10 +193,11 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       ]);
       this.currentUser.set(user);
       if (user?.id && user.assigned_processes?.length) {
-        this.pendingDocuments = await this.documentService.getPendingDocuments(
+        const fetchedPending = await this.documentService.getPendingDocuments(
           user.id,
           user.assigned_processes,
         );
+        this.pendingDocuments = fetchedPending.filter((doc) => doc.status === 'APPROVED');
       } else {
         this.pendingDocuments = [];
       }
@@ -265,8 +266,9 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       options: this.chartOptions ?? undefined,
     });
 
-    // Hide 'Obsoleto' (index 3) by default while keeping it toggleable in the legend
+    // Hide 'Obsoleto' (index 3) and 'Dado de baja' (index 4) by default while keeping both toggleable in the legend
     this.chartInstance.toggleDataVisibility(3);
+    this.chartInstance.toggleDataVisibility(4);
     this.chartInstance.update();
   }
 
@@ -317,19 +319,26 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   /**
    * Transforms the status count dictionary into Chart.js dataset structure
    * enforcing the chronological document lifecycle order:
-   * Borrador (DRAFT) -> Revisado (REVIEWED) -> Aprobado (APPROVED) -> Obsoleto (OBSOLETE).
+   * Borrador (DRAFT) -> Revisado (REVIEWED) -> Aprobado (APPROVED) -> Obsoleto (OBSOLETE) -> Dado de baja (DISCONTINUED).
    *
    * @param documentsByStatus - Object with status keys and document count values.
    */
   setupChartData(documentsByStatus: Record<string, number>): void {
     // Strict chronological document lifecycle order
-    const orderedStatuses = ['DRAFT', 'REVIEWED', 'APPROVED', 'OBSOLETE'] as const;
+    const orderedStatuses = [
+      'DRAFT',
+      'REVIEWED',
+      'APPROVED',
+      'OBSOLETE',
+      'DISCONTINUED',
+    ] as const;
 
     const statusLabels: Record<string, string> = {
       DRAFT: 'Borrador',
       REVIEWED: 'Revisado',
       APPROVED: 'Aprobado',
       OBSOLETE: 'Obsoleto',
+      DISCONTINUED: 'Dado de baja',
     };
 
     const statusColors: Record<string, string> = {
@@ -337,6 +346,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       REVIEWED: '#3b82f6',
       APPROVED: '#10b981',
       OBSOLETE: '#64748b',
+      DISCONTINUED: '#be123c',
     };
 
     const labels = orderedStatuses.map((status) => statusLabels[status]);
@@ -433,7 +443,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     this.selectedDocument = doc;
-    this.requiresAcknowledgement = requiresAcknowledgement;
+    this.requiresAcknowledgement = requiresAcknowledgement && doc.status === 'APPROVED';
     this.acknowledgementChecked = false;
     this.isLoadingPdf = true;
     this.loadingPdfId = doc.id;

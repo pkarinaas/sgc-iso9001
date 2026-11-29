@@ -184,4 +184,34 @@ describe('DocumentHistoryDrawerComponent', () => {
     component.onVisibleChange(false);
     expect(emitSpy).toHaveBeenCalledWith(false);
   });
+
+  it('should render DOCUMENT_DISCONTINUED timeline event with Spanish label, rose badge, and transition detail', async () => {
+    const discontinuedEntry: AuditLogEntry = {
+      id: 'log-discontinued',
+      user_id: 'usr-2',
+      document_id: 'doc-101',
+      action: 'DOCUMENT_DISCONTINUED',
+      details: { old_status: 'APPROVED', new_status: 'DISCONTINUED', document_version: 1 },
+      created_at: '2026-11-29T10:15:00',
+      user_name: 'María López',
+      user_email: 'maria@empresa.com',
+      doc_code: 'POE-001',
+      doc_title: 'Procedimiento de Calidad',
+      doc_version: 1,
+    };
+    mockAuditReportService.getDocumentHistory.mockResolvedValueOnce([discontinuedEntry]);
+
+    fixture.componentRef.setInput('document', mockDocument);
+    fixture.componentRef.setInput('visible', true);
+    fixture.detectChanges();
+    await fixture.whenStable();
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const item = el.querySelector('.history-timeline__item');
+    expect(item).toBeTruthy();
+    expect(item?.textContent).toContain('Documento dado de baja');
+    expect(item?.textContent).toContain('Estado: Aprobado → Dado de baja');
+    expect(item?.querySelector('.timeline-variant--rose')).toBeTruthy();
+  });
 });

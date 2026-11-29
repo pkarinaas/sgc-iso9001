@@ -755,6 +755,28 @@ describe('AuditReportsComponent', () => {
       expect(detail).toBe('Campos actualizados: Título, Proceso');
       expect(detail).not.toContain('Área');
     });
+
+    it('should include DOCUMENT_DISCONTINUED in actionTypeOptions and format discontinuation events in Spanish', () => {
+      expect(
+        component.actionTypeOptions.some(
+          (option) =>
+            option.value === 'DOCUMENT_DISCONTINUED' && option.label === 'Documento dado de baja',
+        ),
+      ).toBe(true);
+
+      expect(component.getActionPresentation('DOCUMENT_DISCONTINUED')).toEqual({
+        label: 'Documento dado de baja',
+        icon: 'pi pi-ban',
+        variant: 'rose',
+      });
+
+      const discontinuedEntry: AuditLogEntry = {
+        ...mockAuditLogs[0],
+        action: 'DOCUMENT_DISCONTINUED',
+        details: { old_status: 'APPROVED', new_status: 'DISCONTINUED', document_version: 1 },
+      };
+      expect(component.getAuditDetail(discontinuedEntry)).toBe('Estado: Aprobado → Dado de baja');
+    });
   });
 });
 

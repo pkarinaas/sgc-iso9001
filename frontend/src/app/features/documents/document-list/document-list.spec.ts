@@ -535,15 +535,24 @@ describe('DocumentListComponent', () => {
     ]);
     expect(component.selectedNewStatus).toBe('APPROVED');
 
-    // APPROVED -> OBSOLETE
+    // APPROVED -> OBSOLETE and DISCONTINUED (for ADMIN / APPROVER)
     const approvedDoc = { ...mockDocuments[0], status: 'APPROVED' as const };
     component.openStatusModal(approvedDoc);
-    expect(component.availableStates).toEqual([{ label: 'Obsoleto', value: 'OBSOLETE' }]);
+    expect(component.availableStates).toEqual([
+      { label: 'Obsoleto', value: 'OBSOLETE' },
+      { label: 'Dado de baja', value: 'DISCONTINUED' },
+    ]);
     expect(component.selectedNewStatus).toBe('OBSOLETE');
 
     // OBSOLETE -> none
     const obsoleteDoc = { ...mockDocuments[0], status: 'OBSOLETE' as const };
     component.openStatusModal(obsoleteDoc);
+    expect(component.availableStates).toEqual([]);
+    expect(component.selectedNewStatus).toBeNull();
+
+    // DISCONTINUED -> none
+    const discontinuedDoc = { ...mockDocuments[0], status: 'DISCONTINUED' as const };
+    component.openStatusModal(discontinuedDoc);
     expect(component.availableStates).toEqual([]);
     expect(component.selectedNewStatus).toBeNull();
   });
@@ -661,6 +670,50 @@ describe('DocumentListComponent', () => {
       expect(displayed.length).toBe(2);
       expect(displayed.some((d) => d.status === 'OBSOLETE')).toBe(true);
     });
+
+    it('should include Dado de baja in statusOptions, resolve label, hide DISCONTINUED by default, and show/export when filtered', () => {
+      expect(
+        component.statusOptions.some(
+          (opt) => opt.value === 'DISCONTINUED' && opt.label === 'Dado de baja',
+        ),
+      ).toBe(true);
+      expect(component.getStatusLabel('DISCONTINUED')).toBe('Dado de baja');
+
+      const mixedDocs: Document[] = [
+        { ...mockDocuments[0], id: 'doc-approved', code: 'SGC-AP-001', status: 'APPROVED' },
+        { ...mockDocuments[0], id: 'doc-obsolete', code: 'SGC-OB-001', status: 'OBSOLETE' },
+        { ...mockDocuments[0], id: 'doc-disc', code: 'SGC-DB-001', status: 'DISCONTINUED' },
+      ];
+      mockDocumentService.documents.set(mixedDocs);
+      component.selectedStatus = null;
+      fixture.detectChanges();
+
+      expect(component.displayedDocuments.some((d) => d.status === 'DISCONTINUED')).toBe(false);
+
+      component.selectedStatus = 'DISCONTINUED';
+      fixture.detectChanges();
+
+      const discOnly = component.displayedDocuments.filter((d) => d.status === 'DISCONTINUED');
+      expect(discOnly).toHaveLength(1);
+      const discBadge = fixture.nativeElement.querySelector(
+        '.sgc-badge[data-status="DISCONTINUED"]',
+      ) as HTMLElement | null;
+      expect(discBadge?.textContent).toContain('Dado de baja');
+
+      mockAutoTable.mockClear();
+      const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+      component.exportPdf();
+      component.exportExcel();
+
+      const pdfBody = mockAutoTable.mock.calls[0][1].body as string[][];
+      expect(pdfBody.some((row) => row[0] === 'SGC-DB-001' && row[4] === 'Dado de baja')).toBe(
+        true,
+      );
+      const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+      expect(
+        exportedRows.some((row) => row['Código'] === 'SGC-DB-001' && row['Estado'] === 'Dado de baja'),
+      ).toBe(true);
+    });
   });
 
   describe('Role-Based Action Logic', () => {
@@ -668,6 +721,7 @@ describe('DocumentListComponent', () => {
     const reviewedDoc: Document = { ...mockDocuments[0], id: 'd-2', status: 'REVIEWED' };
     const approvedDoc: Document = { ...mockDocuments[0], id: 'd-3', status: 'APPROVED' };
     const obsoleteDoc: Document = { ...mockDocuments[0], id: 'd-4', status: 'OBSOLETE' };
+    const discontinuedDoc: Document = { ...mockDocuments[0], id: 'd-5', status: 'DISCONTINUED' };
 
     it('canViewActions should return false for VIEWER and true for other roles', () => {
       expect(component.canViewActions('VIEWER')).toBe(false);
@@ -682,15 +736,17 @@ describe('DocumentListComponent', () => {
       expect(component.canDelete(reviewedDoc, 'VIEWER')).toBe(false);
       expect(component.canDelete(approvedDoc, 'VIEWER')).toBe(false);
       expect(component.canDelete(obsoleteDoc, 'VIEWER')).toBe(false);
+      expect(component.canDelete(discontinuedDoc, 'VIEWER')).toBe(false);
     });
 
     it('canDelete should return true for allowed roles only on DRAFT and REVIEWED documents', () => {
       ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'].forEach((role) => {
         expect(component.canDelete(draftDoc, role)).toBe(true);
         expect(component.canDelete(reviewedDoc, role)).toBe(true);
-        // Traceability rule: NO ONE can delete APPROVED or OBSOLETE
+        // Traceability rule: NO ONE can delete APPROVED, OBSOLETE, or DISCONTINUED
         expect(component.canDelete(approvedDoc, role)).toBe(false);
         expect(component.canDelete(obsoleteDoc, role)).toBe(false);
+        expect(component.canDelete(discontinuedDoc, role)).toBe(false);
       });
     });
 
@@ -699,11 +755,13 @@ describe('DocumentListComponent', () => {
       expect(component.canChangeStatus(reviewedDoc, 'VIEWER')).toBe(false);
       expect(component.canChangeStatus(approvedDoc, 'VIEWER')).toBe(false);
       expect(component.canChangeStatus(obsoleteDoc, 'VIEWER')).toBe(false);
+      expect(component.canChangeStatus(discontinuedDoc, 'VIEWER')).toBe(false);
     });
 
-    it('canChangeStatus should return false for OBSOLETE documents for all roles', () => {
+    it('canChangeStatus should return false for OBSOLETE and DISCONTINUED documents for all roles', () => {
       ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'VIEWER'].forEach((role) => {
         expect(component.canChangeStatus(obsoleteDoc, role)).toBe(false);
+        expect(component.canChangeStatus(discontinuedDoc, role)).toBe(false);
       });
     });
 
@@ -731,7 +789,135 @@ describe('DocumentListComponent', () => {
       expect(component.canChangeStatus(approvedDoc, 'ADMIN')).toBe(true);
     });
 
-    it('should not render upload, status, or delete buttons in DOM when role is VIEWER', () => {
+    it('canDiscontinue should allow only ADMIN and APPROVER on APPROVED documents and block all others', () => {
+      expect(component.canDiscontinue(approvedDoc, 'ADMIN')).toBe(true);
+      expect(component.canDiscontinue(approvedDoc, 'APPROVER')).toBe(true);
+      expect(component.canDiscontinue(approvedDoc, 'EDITOR')).toBe(false);
+      expect(component.canDiscontinue(approvedDoc, 'REVIEWER')).toBe(false);
+      expect(component.canDiscontinue(approvedDoc, 'VIEWER')).toBe(false);
+
+      expect(component.canDiscontinue(draftDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(reviewedDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(obsoleteDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(discontinuedDoc, 'ADMIN')).toBe(false);
+    });
+
+    it('should NOT render an inline Dar de baja button in table actions and expose Dado de baja in status modal for ADMIN and APPROVER', () => {
+      component.currentUserRole = 'ADMIN';
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + mockDocuments[0].id),
+      ).toBeNull();
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'APPROVER';
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + mockDocuments[0].id),
+      ).toBeNull();
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'VIEWER';
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([{ label: 'Obsoleto', value: 'OBSOLETE' }]);
+    });
+
+    it('should require irreversible Spanish confirmation in status modal before persisting DISCONTINUED and keep modal open on cancel', async () => {
+      component.currentUserRole = 'APPROVER';
+      const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
+      const confirmSpy = vi
+        .spyOn(confirmationService, 'confirm')
+        .mockImplementation(() => confirmationService);
+
+      component.openStatusModal(approvedDoc);
+      component.selectedNewStatus = 'DISCONTINUED';
+
+      await component.saveStatus();
+
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      const confirmConfig = confirmSpy.mock.calls[0][0];
+      expect(confirmConfig.header).toBe('Confirmar Baja de Documento');
+      expect(confirmConfig.message).toContain('Esta acción es irreversible');
+      expect(mockDocumentService.updateDocumentStatus).not.toHaveBeenCalled();
+      expect(component.isStatusModalVisible).toBe(true);
+
+      mockDocumentService.updateDocumentStatus.mockResolvedValueOnce(undefined);
+      mockDocumentService.loadDocuments.mockResolvedValueOnce(undefined);
+
+      confirmConfig.accept?.();
+      await vi.waitFor(() => {
+        expect(mockDocumentService.updateDocumentStatus).toHaveBeenCalledWith(
+          approvedDoc.id,
+          'DISCONTINUED',
+        );
+      });
+
+      expect(component.isStatusModalVisible).toBe(false);
+      expect(mockDocumentService.loadDocuments).toHaveBeenCalled();
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento dado de baja',
+        }),
+      );
+    });
+
+    it('should show error toast and reset isUpdatingStatus when confirming DISCONTINUED fails in status modal', async () => {
+      component.currentUserRole = 'ADMIN';
+      const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
+      vi.spyOn(confirmationService, 'confirm').mockImplementation((opts: Confirmation) => {
+        opts.accept?.();
+        return confirmationService;
+      });
+      mockDocumentService.updateDocumentStatus.mockRejectedValueOnce(new Error('Update failed'));
+
+      component.openStatusModal(approvedDoc);
+      component.selectedNewStatus = 'DISCONTINUED';
+
+      await component.saveStatus();
+      await vi.waitFor(() => {
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error',
+            detail: 'Update failed',
+          }),
+        );
+      });
+      expect(component.isUpdatingStatus).toBe(false);
+    });
+
+    it('should block edit, transition, delete, and discontinue actions for terminal DISCONTINUED documents even as ADMIN', () => {
+      component.currentUserRole = 'ADMIN';
+      mockDocumentService.documents.set([discontinuedDoc]);
+      component.selectedStatus = 'DISCONTINUED';
+      fixture.detectChanges();
+
+      expect(component.canEdit(discontinuedDoc)).toBe(false);
+      expect(component.canChangeStatus(discontinuedDoc)).toBe(false);
+      expect(component.canDelete(discontinuedDoc)).toBe(false);
+      expect(component.canDiscontinue(discontinuedDoc)).toBe(false);
+
+      component.openEditDocumentModal(discontinuedDoc);
+      expect(component.isEditModalVisible).toBe(false);
+
+      expect(fixture.nativeElement.querySelector('#btn-edit-' + discontinuedDoc.id)).toBeNull();
+      expect(fixture.nativeElement.querySelector('#btn-status-' + discontinuedDoc.id)).toBeNull();
+      expect(fixture.nativeElement.querySelector('#btn-delete-' + discontinuedDoc.id)).toBeNull();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + discontinuedDoc.id),
+      ).toBeNull();
+    });
+
+    it('should not render upload, status, delete, or discontinue buttons in DOM when role is VIEWER', () => {
       component.currentUserRole = 'VIEWER';
       fixture.detectChanges();
 
@@ -739,11 +925,15 @@ describe('DocumentListComponent', () => {
       const statusBtn = fixture.nativeElement.querySelector('#btn-status-' + mockDocuments[0].id);
       const deleteBtn = fixture.nativeElement.querySelector('#btn-delete-' + mockDocuments[0].id);
       const editBtn = fixture.nativeElement.querySelector('#btn-edit-' + mockDocuments[0].id);
+      const discontinueBtn = fixture.nativeElement.querySelector(
+        '#btn-discontinue-' + mockDocuments[0].id,
+      );
 
       expect(uploadBtn).toBeNull();
       expect(statusBtn).toBeNull();
       expect(deleteBtn).toBeNull();
       expect(editBtn).toBeNull();
+      expect(discontinueBtn).toBeNull();
     });
 
     it('should evaluate combined permissions for multi-role users (e.g. REVIEWER + APPROVER)', () => {

@@ -241,7 +241,9 @@ export class DocumentService {
       (acks ?? []).map((ack: { document_id: number | string }) => String(ack.document_id)),
     );
 
-    return (approvedDocs as Document[]).filter((doc) => !ackDocIds.has(String(doc.id)));
+    return (approvedDocs as Document[]).filter(
+      (doc) => doc.status === 'APPROVED' && !ackDocIds.has(String(doc.id)),
+    );
   }
 
   /**
@@ -605,6 +607,12 @@ export class DocumentService {
    */
   private translateDatabaseError(message: string): string {
     const lower = message.toLowerCase();
+    if (lower.includes('terminal state') || lower.includes('discontinued')) {
+      return 'No se puede modificar el estado de un documento obsoleto o dado de baja.';
+    }
+    if (lower.includes('permission denied')) {
+      return 'No tienes permisos para realizar esta acción.';
+    }
     if (lower.includes('row-level security') || lower.includes('policy')) {
       return 'No tienes permisos para realizar esta operación en la base de datos.';
     }

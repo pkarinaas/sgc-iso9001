@@ -585,18 +585,26 @@ describe('DashboardComponent', () => {
     it('should map documentsByStatus to Chart.js data format in strict chronological lifecycle order with fallback to 0', () => {
       // Input in arbitrary order with missing statuses (DRAFT and REVIEWED absent)
       component.setupChartData({
+        DISCONTINUED: 2,
         OBSOLETE: 4,
         APPROVED: 9,
       });
 
       expect(component.chartData).toBeTruthy();
-      expect(component.chartData?.labels).toEqual(['Borrador', 'Revisado', 'Aprobado', 'Obsoleto']);
-      expect(component.chartData?.datasets[0].data).toEqual([0, 0, 9, 4]);
+      expect(component.chartData?.labels).toEqual([
+        'Borrador',
+        'Revisado',
+        'Aprobado',
+        'Obsoleto',
+        'Dado de baja',
+      ]);
+      expect(component.chartData?.datasets[0].data).toEqual([0, 0, 9, 4, 2]);
       expect(component.chartData?.datasets[0].backgroundColor).toEqual([
         '#f59e0b',
         '#3b82f6',
         '#10b981',
         '#64748b',
+        '#be123c',
       ]);
       expect(component.chartOptions?.cutout).toBe('60%');
       expect(component.chartOptions?.responsive).toBe(true);
@@ -616,13 +624,13 @@ describe('DashboardComponent', () => {
       expect(chartComponent.chartInstance).toBeNull();
     });
 
-    it('should hide the "Obsoleto" slice by default (index 3) when chart initializes', () => {
+    it('should hide the "Obsoleto" (index 3) and "Dado de baja" (index 4) slices by default when chart initializes', () => {
       mockChartToggleDataVisibility.mockClear();
       mockChartUpdate.mockClear();
 
       component.chartData = {
-        labels: ['Borrador', 'Revisado', 'Aprobado', 'Obsoleto'],
-        datasets: [{ data: [0, 0, 9, 4] }],
+        labels: ['Borrador', 'Revisado', 'Aprobado', 'Obsoleto', 'Dado de baja'],
+        datasets: [{ data: [0, 0, 9, 4, 2] }],
       };
 
       const canvas = document.createElement('canvas');
@@ -631,7 +639,26 @@ describe('DashboardComponent', () => {
       component.initOrUpdateChart();
 
       expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(3);
+      expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(4);
       expect(mockChartUpdate).toHaveBeenCalled();
+    });
+
+    it('should exclude DISCONTINUED documents from pendingDocuments and disable acknowledgement prompts', async () => {
+      const discontinuedDoc: Document = {
+        ...mockPendingDocs[0],
+        id: 'doc-discontinued',
+        status: 'DISCONTINUED',
+      };
+      mockDocumentService.getPendingDocuments.mockResolvedValueOnce([
+        mockPendingDocs[0],
+        discontinuedDoc,
+      ]);
+
+      await component.loadPendingDocuments();
+      expect(component.pendingDocuments.map((d) => d.id)).toEqual(['doc-1']);
+
+      await component.openReader(discontinuedDoc, true);
+      expect(component.requiresAcknowledgement).toBe(false);
     });
 
     it('should correctly format process area labels and severities', () => {
