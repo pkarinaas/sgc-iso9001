@@ -340,7 +340,7 @@ export class UserListComponent implements OnInit {
       APPROVER: 'warn',
       REVIEWER: 'info',
       EDITOR: 'secondary',
-      VIEWER: 'contrast',
+      READER: 'contrast',
     };
     return map[roleName ?? ''] ?? 'secondary';
   }

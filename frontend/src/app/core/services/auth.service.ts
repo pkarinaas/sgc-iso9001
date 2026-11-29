@@ -215,7 +215,7 @@ export class AuthService {
   /**
    * Retrieves the current user's highest-priority role name for backward compatibility.
    *
-   * @returns The primary role name ('ADMIN', 'APPROVER', 'REVIEWER', 'EDITOR', 'VIEWER') or null.
+   * @returns The primary role name ('ADMIN', 'APPROVER', 'REVIEWER', 'EDITOR', 'READER') or null.
    */
   async getUserRole(): Promise<string | null> {
     const roles = await this.getUserRoles();

@@ -33,7 +33,7 @@ describe('AuditReportService', () => {
       user_id: 'usr-102',
       user_name: 'María López',
       user_email: 'maria.lopez@empresa.com',
-      user_role: 'VIEWER',
+      user_role: 'READER',
       read_at: '2026-11-09T09:15:00Z',
       signature_hash: 'f6e5d4c3b2a1',
     },

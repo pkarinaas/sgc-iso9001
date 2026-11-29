@@ -79,7 +79,7 @@ describe('roleGuard', () => {
 
   it('should allow activation for multi-role users when any assigned role is permitted', async () => {
     TestBed.overrideProvider(AuthService, {
-      useValue: createAuthServiceMock(mockSession, buildProfile(true, ['VIEWER', 'ADMIN'])),
+      useValue: createAuthServiceMock(mockSession, buildProfile(true, ['READER', 'ADMIN'])),
     });
     expect(await runGuard()).toBe(true);
 

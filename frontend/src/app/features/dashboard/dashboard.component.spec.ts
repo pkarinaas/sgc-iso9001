@@ -79,10 +79,11 @@ describe('DashboardComponent', () => {
     id: 'usr-123',
     email: 'empleado@empresa.com',
     full_name: 'Juan Pérez',
-    role_id: 2,
+    role_id: 5,
     is_active: true,
     created_at: new Date().toISOString(),
     assigned_processes: ['quimica_clinica', 'hematologia'],
+    user_roles: [{ role_id: 5, roles: { id: 5, name: 'READER' } }],
   };
 
   const mockAdminUser: User = {
@@ -225,10 +226,11 @@ describe('DashboardComponent', () => {
 
   it('should fetch user profile and pending documents on ngOnInit', () => {
     expect(mockAuthService.getCurrentUserProfile).toHaveBeenCalled();
-    expect(mockDocumentService.getPendingDocuments).toHaveBeenCalledWith('usr-123', [
-      'quimica_clinica',
-      'hematologia',
-    ]);
+    expect(mockDocumentService.getPendingDocuments).toHaveBeenCalledWith(
+      'usr-123',
+      ['quimica_clinica', 'hematologia'],
+      ['READER'],
+    );
     expect(component.pendingDocuments).toEqual(mockPendingDocs);
     expect(component.isLoading()).toBe(false);
   });
@@ -658,6 +660,65 @@ describe('DashboardComponent', () => {
       expect(component.pendingDocuments.map((d) => d.id)).toEqual(['doc-1']);
 
       await component.openReader(discontinuedDoc, true);
+      expect(component.requiresAcknowledgement).toBe(false);
+    });
+
+    it('should load pending documents for READER/multi-role users and fallback to legacy process_area', async () => {
+      mockDocumentService.getPendingDocuments.mockClear();
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({
+        ...mockUser,
+        assigned_processes: [],
+        process_area: 'hematologia',
+        user_roles: [
+          { role_id: 1, roles: { id: 1, name: 'ADMIN' } },
+          { role_id: 5, roles: { id: 5, name: 'READER' } },
+        ],
+      });
+
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      expect(component.isReader).toBe(true);
+      expect(mockDocumentService.getPendingDocuments).toHaveBeenCalledWith(
+        'usr-123',
+        ['hematologia'],
+        ['ADMIN', 'READER'],
+      );
+      await component.openReader(mockPendingDocs[0], true);
+      expect(component.requiresAcknowledgement).toBe(true);
+    });
+
+    it('should skip pending read queries and disable acknowledgements for non-READER and inactive users', async () => {
+      mockDocumentService.getPendingDocuments.mockClear();
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({
+        ...mockUser,
+        user_roles: [
+          { role_id: 3, roles: { id: 3, name: 'REVIEWER' } },
+          { role_id: 4, roles: { id: 4, name: 'APPROVER' } },
+        ],
+      });
+
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      expect(component.isReader).toBe(false);
+      expect(component.pendingDocuments).toEqual([]);
+      expect(mockDocumentService.getPendingDocuments).not.toHaveBeenCalled();
+      expect(fixture.nativeElement.querySelector('#non-reader-pending-info')).not.toBeNull();
+      await component.openReader(mockPendingDocs[0], true);
+      expect(component.requiresAcknowledgement).toBe(false);
+
+      // Inactive READER user must also be excluded from mandatory reading acknowledgements
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({
+        ...mockUser,
+        is_active: false,
+      });
+
+      await component.loadPendingDocuments();
+      expect(component.isReader).toBe(false);
+      expect(component.pendingDocuments).toEqual([]);
+      expect(mockDocumentService.getPendingDocuments).not.toHaveBeenCalled();
+      await component.openReader(mockPendingDocs[0], true);
       expect(component.requiresAcknowledgement).toBe(false);
     });
 

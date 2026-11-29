@@ -90,7 +90,7 @@ describe('AuditReportsComponent', () => {
       user_id: 'usr-3',
       user_name: 'Juan Pérez',
       user_email: 'juan@empresa.com',
-      user_role: 'VIEWER',
+      user_role: 'READER',
       read_at: '2026-10-20T12:00:00Z',
       signature_hash: 'hash-3',
     },
@@ -475,7 +475,7 @@ describe('AuditReportsComponent', () => {
 
     it('should map internal roles to Spanish correctly', () => {
       expect(component.mapRoleToSpanish('ADMIN')).toBe('Administrador');
-      expect(component.mapRoleToSpanish('VIEWER')).toBe('Lector');
+      expect(component.mapRoleToSpanish('READER')).toBe('Lector');
       expect(component.mapRoleToSpanish('EDITOR')).toBe('Editor');
       expect(component.mapRoleToSpanish('REVIEWER')).toBe('Revisor');
       expect(component.mapRoleToSpanish('APPROVER')).toBe('Aprobador');
@@ -488,7 +488,7 @@ describe('AuditReportsComponent', () => {
       expect(component.getRoleSeverity('APPROVER')).toBe('success');
       expect(component.getRoleSeverity('REVIEWER')).toBe('info');
       expect(component.getRoleSeverity('EDITOR')).toBe('warn');
-      expect(component.getRoleSeverity('VIEWER')).toBe('secondary');
+      expect(component.getRoleSeverity('READER')).toBe('secondary');
     });
 
     it('should handle loadData error and add error toast', async () => {

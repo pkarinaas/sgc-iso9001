@@ -209,17 +209,31 @@ export class DocumentService {
    * @param userAreas - Array of process areas assigned to the user.
    * @returns Array of pending unacknowledged Document objects.
    */
-  async getPendingDocuments(userId: string, userAreas: string[]): Promise<Document[]> {
-    if (!userId || !userAreas || userAreas.length === 0) {
+  async getPendingDocuments(
+    userId: string,
+    userAreas: string[],
+    userRoles?: readonly string[],
+  ): Promise<Document[]> {
+    const normalizedAreas = Array.from(
+      new Set(userAreas.map((area) => area.trim()).filter((area) => area.length > 0)),
+    );
+    if (!userId || normalizedAreas.length === 0) {
       return [];
     }
 
-    // Query approved documents in user's assigned process areas
+    if (userRoles !== undefined) {
+      const isReader = userRoles.some((role) => role.trim().toUpperCase() === 'READER');
+      if (!isReader) {
+        return [];
+      }
+    }
+
+    // Query approved documents in user's assigned processes
     const { data: approvedDocs, error: docError } = await supabase
       .from('documents')
       .select('*')
       .eq('status', 'APPROVED')
-      .in('process_area', userAreas)
+      .in('process_area', normalizedAreas)
       .order('updated_at', { ascending: false });
 
     if (docError || !approvedDocs || approvedDocs.length === 0) {

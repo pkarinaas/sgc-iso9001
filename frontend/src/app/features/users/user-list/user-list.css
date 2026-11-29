@@ -157,7 +157,6 @@
   border-color: #fde68a;
 }
 
-.sgc-badge[data-role='VIEWER'],
 .sgc-badge[data-role='READER'] {
   background-color: #f8fafc;
   color: #475569;

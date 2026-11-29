@@ -723,20 +723,20 @@ describe('DocumentListComponent', () => {
     const obsoleteDoc: Document = { ...mockDocuments[0], id: 'd-4', status: 'OBSOLETE' };
     const discontinuedDoc: Document = { ...mockDocuments[0], id: 'd-5', status: 'DISCONTINUED' };
 
-    it('canViewActions should return false for VIEWER and true for other roles', () => {
-      expect(component.canViewActions('VIEWER')).toBe(false);
+    it('canViewActions should return false for READER and true for other roles', () => {
+      expect(component.canViewActions('READER')).toBe(false);
       expect(component.canViewActions('ADMIN')).toBe(true);
       expect(component.canViewActions('EDITOR')).toBe(true);
       expect(component.canViewActions('REVIEWER')).toBe(true);
       expect(component.canViewActions('APPROVER')).toBe(true);
     });
 
-    it('canDelete should return false for VIEWER for all document states', () => {
-      expect(component.canDelete(draftDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(reviewedDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(approvedDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(obsoleteDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(discontinuedDoc, 'VIEWER')).toBe(false);
+    it('canDelete should return false for READER for all document states', () => {
+      expect(component.canDelete(draftDoc, 'READER')).toBe(false);
+      expect(component.canDelete(reviewedDoc, 'READER')).toBe(false);
+      expect(component.canDelete(approvedDoc, 'READER')).toBe(false);
+      expect(component.canDelete(obsoleteDoc, 'READER')).toBe(false);
+      expect(component.canDelete(discontinuedDoc, 'READER')).toBe(false);
     });
 
     it('canDelete should return true for allowed roles only on DRAFT and REVIEWED documents', () => {
@@ -750,16 +750,16 @@ describe('DocumentListComponent', () => {
       });
     });
 
-    it('canChangeStatus should return false for VIEWER for all states', () => {
-      expect(component.canChangeStatus(draftDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(reviewedDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(approvedDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(obsoleteDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(discontinuedDoc, 'VIEWER')).toBe(false);
+    it('canChangeStatus should return false for READER for all states', () => {
+      expect(component.canChangeStatus(draftDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(reviewedDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(approvedDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(obsoleteDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(discontinuedDoc, 'READER')).toBe(false);
     });
 
     it('canChangeStatus should return false for OBSOLETE and DISCONTINUED documents for all roles', () => {
-      ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'VIEWER'].forEach((role) => {
+      ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'READER'].forEach((role) => {
         expect(component.canChangeStatus(obsoleteDoc, role)).toBe(false);
         expect(component.canChangeStatus(discontinuedDoc, role)).toBe(false);
       });
@@ -794,7 +794,7 @@ describe('DocumentListComponent', () => {
       expect(component.canDiscontinue(approvedDoc, 'APPROVER')).toBe(true);
       expect(component.canDiscontinue(approvedDoc, 'EDITOR')).toBe(false);
       expect(component.canDiscontinue(approvedDoc, 'REVIEWER')).toBe(false);
-      expect(component.canDiscontinue(approvedDoc, 'VIEWER')).toBe(false);
+      expect(component.canDiscontinue(approvedDoc, 'READER')).toBe(false);
 
       expect(component.canDiscontinue(draftDoc, 'ADMIN')).toBe(false);
       expect(component.canDiscontinue(reviewedDoc, 'ADMIN')).toBe(false);
@@ -825,7 +825,7 @@ describe('DocumentListComponent', () => {
         { label: 'Dado de baja', value: 'DISCONTINUED' },
       ]);
 
-      component.currentUserRole = 'VIEWER';
+      component.currentUserRole = 'READER';
       component.openStatusModal(approvedDoc);
       expect(component.availableStates).toEqual([{ label: 'Obsoleto', value: 'OBSOLETE' }]);
     });
@@ -917,8 +917,8 @@ describe('DocumentListComponent', () => {
       ).toBeNull();
     });
 
-    it('should not render upload, status, delete, or discontinue buttons in DOM when role is VIEWER', () => {
-      component.currentUserRole = 'VIEWER';
+    it('should not render upload, status, delete, or discontinue buttons in DOM when role is READER', () => {
+      component.currentUserRole = 'READER';
       fixture.detectChanges();
 
       const uploadBtn = fixture.nativeElement.querySelector('#btn-upload-document');
@@ -937,7 +937,7 @@ describe('DocumentListComponent', () => {
     });
 
     it('should evaluate combined permissions for multi-role users (e.g. REVIEWER + APPROVER)', () => {
-      component.currentUserRoles = ['VIEWER', 'REVIEWER', 'APPROVER'];
+      component.currentUserRoles = ['READER', 'REVIEWER', 'APPROVER'];
       expect(component.isAdmin).toBe(false);
       expect(component.canViewActions()).toBe(true);
       expect(component.canViewAuditHistory()).toBe(true);
@@ -949,7 +949,7 @@ describe('DocumentListComponent', () => {
       expect(component.canDelete(draftDoc)).toBe(true);
       expect(component.canDelete(approvedDoc)).toBe(false);
 
-      component.currentUserRoles = ['VIEWER', 'ADMIN'];
+      component.currentUserRoles = ['READER', 'ADMIN'];
       expect(component.isAdmin).toBe(true);
       expect(component.canChangeStatus(draftDoc)).toBe(true);
     });
@@ -1258,7 +1258,7 @@ describe('DocumentListComponent', () => {
         component.currentUserRole = 'EDITOR';
         expect(component.isAdmin).toBe(false);
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         expect(component.isAdmin).toBe(false);
 
         component.currentUserRole = null;
@@ -1698,7 +1698,7 @@ describe('DocumentListComponent', () => {
         expect(indicator?.textContent?.trim()).toContain('Sincronizando');
       });
 
-      it('should render error pill and retry button for ADMIN/APPROVER when ERROR, hiding button for VIEWER', async () => {
+      it('should render error pill and retry button for ADMIN/APPROVER when ERROR, hiding button for READER', async () => {
         await fixture.whenStable();
         const errorDoc: Document = {
           ...mockDocuments[0],
@@ -1737,7 +1737,7 @@ describe('DocumentListComponent', () => {
           component.getDriveErrorTooltip({ ...errorDoc, drive_sync_error: null }),
         ).toBe('Error al sincronizar con Google Drive. Hacé clic en reintentar.');
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('#btn-retry-drive-doc-err')).toBeNull();
       });
@@ -1760,7 +1760,7 @@ describe('DocumentListComponent', () => {
         expect(sendBtn?.classList.contains('drive-send-btn')).toBe(true);
         expect(sendBtn?.querySelector('.pi-cloud-upload')).toBeTruthy();
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('#btn-send-drive-doc-null')).toBeNull();
         expect(fixture.nativeElement.querySelector('#status-drive-none-doc-null')).toBeTruthy();
@@ -2082,7 +2082,7 @@ describe('DocumentListComponent', () => {
     });
 
     describe('Document Traceability History Drawer', () => {
-      it('should show history button for ADMIN and APPROVER and hide it for VIEWER', () => {
+      it('should show history button for ADMIN and APPROVER and hide it for READER', () => {
         const doc = mockDocuments[0];
         component.currentUserRole = 'ADMIN';
         fixture.detectChanges();
@@ -2094,7 +2094,7 @@ describe('DocumentListComponent', () => {
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector(`#btn-history-${doc.id}`)).toBeTruthy();
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector(`#btn-history-${doc.id}`)).toBeNull();
       });

@@ -308,7 +308,7 @@ export class AuditReportsComponent implements OnInit {
     if (!role) return '—';
     const labels: Record<string, string> = {
       ADMIN: 'Administrador',
-      VIEWER: 'Lector',
+      READER: 'Lector',
       EDITOR: 'Editor',
       REVIEWER: 'Revisor',
       APPROVER: 'Aprobador',

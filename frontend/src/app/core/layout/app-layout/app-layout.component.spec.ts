@@ -244,18 +244,18 @@ describe('AppLayoutComponent', () => {
       expect(processLink?.textContent).toContain('Procesos');
     });
 
-    it('should hide "Usuarios" and "Procesos" menu links when the user is not an Admin (e.g. VIEWER)', async () => {
-      authServiceMock.userRoles.set(['VIEWER']);
-      authServiceMock.userRole.set('VIEWER');
+    it('should hide "Usuarios" and "Procesos" menu links when the user is not an Admin (e.g. READER)', async () => {
+      authServiceMock.userRoles.set(['READER']);
+      authServiceMock.userRole.set('READER');
       authServiceMock.currentUser.set({
         id: 'usr-999',
         full_name: 'Lector Estándar',
         email: 'lector@empresa.com',
         role_id: 5,
-        roles: { id: 5, name: 'VIEWER', description: 'Lector', created_at: '' },
-        roleNames: ['VIEWER'],
+        roles: { id: 5, name: 'READER', description: 'Lector', created_at: '' },
+        roleNames: ['READER'],
       });
-      component.userRoles.set(['VIEWER']);
+      component.userRoles.set(['READER']);
       fixture.detectChanges();
 
       expect(component.isAdmin).toBe(false);

@@ -420,6 +420,56 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       expect(pending.length).toBe(1);
       expect(pending[0].id).toBe(101);
     });
+
+    it('should return empty array without querying Supabase when userRoles lacks READER', async () => {
+      const fromSpy = vi.spyOn(supabase, 'from');
+
+      expect(await service.getPendingDocuments('usr-1', ['quimica_clinica'], ['ADMIN'])).toEqual(
+        [],
+      );
+      expect(
+        await service.getPendingDocuments('usr-1', ['quimica_clinica'], ['EDITOR', 'APPROVER']),
+      ).toEqual([]);
+      expect(fromSpy).not.toHaveBeenCalled();
+    });
+
+    it('should return unacknowledged APPROVED docs when userRoles includes READER and exclude terminal states', async () => {
+      const mixedDocs = [
+        { id: 101, title: 'Doc Approved', status: 'APPROVED', process_area: 'quimica_clinica' },
+        {
+          id: 102,
+          title: 'Doc Discontinued',
+          status: 'DISCONTINUED',
+          process_area: 'quimica_clinica',
+        },
+      ];
+
+      vi.spyOn(supabase, 'from').mockImplementation(((table: string) => {
+        if (table === 'documents') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            in: vi.fn().mockReturnThis(),
+            order: vi.fn().mockResolvedValue({ data: mixedDocs, error: null }),
+          };
+        }
+        if (table === 'document_acknowledgements') {
+          return {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockResolvedValue({ data: [], error: null }),
+          };
+        }
+        return {};
+      }) as unknown as typeof supabase.from);
+
+      const pending = await service.getPendingDocuments(
+        'usr-1',
+        [' quimica_clinica ', 'quimica_clinica'],
+        ['REVIEWER', 'READER'],
+      );
+
+      expect(pending.map((doc) => doc.id)).toEqual([101]);
+    });
   });
 
   describe('acknowledgeDocument (SCRUM-60)', () => {

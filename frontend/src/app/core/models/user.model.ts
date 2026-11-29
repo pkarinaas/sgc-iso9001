@@ -6,7 +6,7 @@
 /** Represents a row in the public.roles table. */
 export interface Role {
   id: number;
-  name: 'ADMIN' | 'EDITOR' | 'REVIEWER' | 'APPROVER' | 'VIEWER';
+  name: 'ADMIN' | 'EDITOR' | 'REVIEWER' | 'APPROVER' | 'READER';
   description: string | null;
   created_at: string;
 }
@@ -23,7 +23,6 @@ export const ROLE_PRIORITY: readonly string[] = [
   'APPROVER',
   'REVIEWER',
   'EDITOR',
-  'VIEWER',
   'READER',
 ];
 
@@ -33,7 +32,6 @@ export const ROLE_LABELS_ES: Record<string, string> = {
   APPROVER: 'Aprobador',
   REVIEWER: 'Revisor',
   EDITOR: 'Editor',
-  VIEWER: 'Lector',
   READER: 'Lector',
 };
 
@@ -49,6 +47,8 @@ export interface User {
   role_id: number | null;
   /** Process areas assigned to the user for document visibility and reading obligations. */
   assigned_processes?: string[];
+  /** Legacy single process fallback when assigned_processes is not populated. */
+  process_area?: string | null;
   is_active: boolean;
   created_at: string;
   /** Legacy nested role object returned by the Supabase single-role join. */
@@ -135,10 +135,51 @@ export function extractRoleNames(source: RoleSource): string[] {
 
 /**
  * Extracts the highest-priority role name from a User profile or joined relation
- * (`ADMIN` > `APPROVER` > `REVIEWER` > `EDITOR` > `VIEWER` > `READER`).
+ * (`ADMIN` > `APPROVER` > `REVIEWER` > `EDITOR` > `READER`).
  */
 export function extractRoleName(source: RoleSource): string | null {
   return extractRoleNames(source)[0] ?? null;
+}
+
+/**
+ * Returns true when the given role source includes the `READER` role.
+ */
+export function hasReaderRole(source: RoleSource): boolean {
+  return extractRoleNames(source).includes('READER');
+}
+
+/**
+ * Resolves all unique, trimmed process codes assigned to a user, combining
+ * `assigned_processes` and the legacy `process_area` fallback column.
+ */
+export function resolveUserProcesses(
+  user: Pick<User, 'assigned_processes' | 'process_area'> | null | undefined,
+): string[] {
+  if (!user) {
+    return [];
+  }
+
+  const seen = new Set<string>();
+  const resolved: string[] = [];
+
+  for (const raw of user.assigned_processes ?? []) {
+    const trimmed = raw?.trim();
+    if (!trimmed) {
+      continue;
+    }
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      resolved.push(trimmed);
+    }
+  }
+
+  const legacy = user.process_area?.trim();
+  if (legacy && !seen.has(legacy.toLowerCase())) {
+    resolved.push(legacy);
+  }
+
+  return resolved;
 }
 
 /**

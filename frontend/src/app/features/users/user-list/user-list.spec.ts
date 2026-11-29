@@ -167,7 +167,7 @@ describe('UserListComponent', () => {
     expect(component.getRoleLabel('EDITOR')).toBe('Editor');
     expect(component.getRoleLabel('REVIEWER')).toBe('Revisor');
     expect(component.getRoleLabel('APPROVER')).toBe('Aprobador');
-    expect(component.getRoleLabel('VIEWER')).toBe('Lector');
+    expect(component.getRoleLabel('READER')).toBe('Lector');
     expect(component.getRoleLabel(undefined)).toBe('—');
   });
 

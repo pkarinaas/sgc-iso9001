@@ -30,7 +30,12 @@ import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
 import { ProcessService } from '../../core/services/process.service';
 import type { Document } from '../../core/models/document.model';
-import { extractRoleNames, type User } from '../../core/models/user.model';
+import {
+  extractRoleNames,
+  hasReaderRole,
+  resolveUserProcesses,
+  type User,
+} from '../../core/models/user.model';
 import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/dashboard.model';
 
 /**
@@ -133,6 +138,25 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     return legacyRole?.toUpperCase() === 'ADMIN';
   }
 
+  /**
+   * Indicates whether the active user holds the 'READER' role and is subject
+   * to mandatory reading acknowledgements for approved documents in their processes.
+   */
+  get isReader(): boolean {
+    const user = this.currentUser();
+    if (user) {
+      return user.is_active !== false && hasReaderRole(user);
+    }
+
+    if (typeof this.authService.hasRole === 'function') {
+      return this.authService.hasRole('READER');
+    }
+
+    const legacyRole =
+      typeof this.authService.userRole === 'function' ? this.authService.userRole()?.toUpperCase() : null;
+    return legacyRole === 'READER';
+  }
+
   // PDF viewer modal state
 
   /** Controls the visibility of the PDF viewer modal. */
@@ -192,10 +216,18 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
         this.processService.getProcesses(true).catch(() => []),
       ]);
       this.currentUser.set(user);
-      if (user?.id && user.assigned_processes?.length) {
+      const assignedProcesses = resolveUserProcesses(user);
+      const userRoles = extractRoleNames(user);
+      if (
+        user?.id &&
+        user.is_active !== false &&
+        hasReaderRole(user) &&
+        assignedProcesses.length > 0
+      ) {
         const fetchedPending = await this.documentService.getPendingDocuments(
           user.id,
-          user.assigned_processes,
+          assignedProcesses,
+          userRoles,
         );
         this.pendingDocuments = fetchedPending.filter((doc) => doc.status === 'APPROVED');
       } else {
@@ -443,7 +475,8 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     this.selectedDocument = doc;
-    this.requiresAcknowledgement = requiresAcknowledgement && doc.status === 'APPROVED';
+    this.requiresAcknowledgement =
+      requiresAcknowledgement && doc.status === 'APPROVED' && this.isReader;
     this.acknowledgementChecked = false;
     this.isLoadingPdf = true;
     this.loadingPdfId = doc.id;

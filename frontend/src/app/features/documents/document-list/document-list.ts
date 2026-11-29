@@ -1220,7 +1220,7 @@ export class DocumentListComponent implements OnInit {
   /**
    * Determines whether the given document can be deleted.
    * Business rule: only 'DRAFT' and 'REVIEWED' documents can be deleted,
-   * and at least one role other than 'VIEWER' must be present.
+   * and at least one role other than 'READER' must be present.
    */
   canDelete(doc: Document, role?: string | readonly string[]): boolean {
     if (doc.status !== 'DRAFT' && doc.status !== 'REVIEWED') {
@@ -1236,7 +1236,7 @@ export class DocumentListComponent implements OnInit {
    *  - 'EDITOR': Can transition 'DRAFT'.
    *  - 'REVIEWER': Can transition 'DRAFT' or 'REVIEWED'.
    *  - 'APPROVER': Can transition 'REVIEWED' or 'APPROVED'.
-   *  - 'VIEWER': Cannot transition any document.
+   *  - 'READER': Cannot transition any document.
    *  - 'OBSOLETE' and 'DISCONTINUED' documents cannot transition in any role.
    */
   canChangeStatus(doc: Document, role?: string | readonly string[]): boolean {

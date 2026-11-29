@@ -96,14 +96,14 @@ describe('AuthService & Multi-Role Helpers', () => {
     it('should extract unique priority-sorted role names from user_roles', () => {
       const roles = extractRoleNames({
         user_roles: [
-          { role_id: 5, roles: { id: 5, name: 'VIEWER' } },
+          { role_id: 5, roles: { id: 5, name: 'READER' } },
           { role_id: 3, roles: { id: 3, name: 'REVIEWER' } },
           { role_id: 4, roles: { id: 4, name: 'APPROVER' } },
           { role_id: 3, roles: { id: 3, name: 'REVIEWER' } },
         ],
       });
 
-      expect(roles).toEqual(['APPROVER', 'REVIEWER', 'VIEWER']);
+      expect(roles).toEqual(['APPROVER', 'REVIEWER', 'READER']);
       expect(
         extractRoleName({
           user_roles: [
@@ -127,7 +127,7 @@ describe('AuthService & Multi-Role Helpers', () => {
       expect(formatRoleLabel('APPROVER')).toBe('Aprobador');
       expect(formatRoleLabel('REVIEWER')).toBe('Revisor');
       expect(formatRoleLabel('EDITOR')).toBe('Editor');
-      expect(formatRoleLabel('VIEWER')).toBe('Lector');
+      expect(formatRoleLabel('READER')).toBe('Lector');
       expect(formatRoleLabel(null)).toBe('Usuario');
     });
   });
