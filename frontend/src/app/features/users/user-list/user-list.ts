@@ -14,6 +14,7 @@ import { PasswordModule } from 'primeng/password';
 import { ConfirmDialog } from 'primeng/confirmdialog';
 import { MessageService, ConfirmationService } from 'primeng/api';
 import { UserService } from '../../../core/services/user.service';
+import { ProcessService } from '../../../core/services/process.service';
 import {
   extractRoleIds,
   extractRoleNames,
@@ -21,7 +22,7 @@ import {
   type Role,
   type User,
 } from '../../../core/models/user.model';
-import { PROCESS_AREAS } from '../../../core/constants/process-area.constant';
+import type { Process } from '../../../core/models/process.model';
 
 /** Severity levels accepted by PrimeNG's <p-tag> component. */
 type TagSeverity = 'success' | 'info' | 'warn' | 'danger' | 'secondary' | 'contrast';
@@ -65,6 +66,7 @@ interface FilterOption<T> {
 })
 export class UserListComponent implements OnInit {
   readonly userService = inject(UserService);
+  readonly processService = inject(ProcessService);
   private readonly fb = inject(FormBuilder);
   private readonly messageService = inject(MessageService);
   private readonly confirmationService = inject(ConfirmationService);
@@ -127,8 +129,13 @@ export class UserListComponent implements OnInit {
 
   // Dropdown option lists
 
-  /** Available process/area options for user assignment. */
-  readonly processAreaOptions = PROCESS_AREAS;
+  /** Assigned process codes currently attached to the user being edited. */
+  private readonly editingAssignedProcesses = signal<string[]>([]);
+
+  /** Available process options loaded dynamically from ProcessService. */
+  readonly processOptions = computed<Process[]>(() =>
+    this.processService.getSelectableProcesses(this.editingAssignedProcesses()),
+  );
 
   /** Role options derived from UserService signals after loadRoles(). */
   get roleOptions(): FilterOption<string | null>[] {
@@ -159,9 +166,11 @@ export class UserListComponent implements OnInit {
   // Lifecycle
 
   async ngOnInit(): Promise<void> {
-    // Load roles first (used by the filter dropdown) then users.
-    await this.userService.loadRoles();
-    await this.userService.loadUsers();
+    await Promise.all([
+      this.userService.loadRoles(),
+      this.userService.loadUsers(),
+      this.processService.getProcesses(true).catch(() => []),
+    ]);
   }
 
   // Dialog actions
@@ -171,6 +180,7 @@ export class UserListComponent implements OnInit {
    * Resets the form, sets password as required, and clears edit state.
    */
   openCreateDialog(): void {
+    this.editingAssignedProcesses.set([]);
     this.userForm.reset({
       full_name: '',
       email: '',
@@ -204,6 +214,7 @@ export class UserListComponent implements OnInit {
    * @param user - The user record to edit.
    */
   openEditDialog(user: User): void {
+    this.editingAssignedProcesses.set(user.assigned_processes ?? []);
     this.userForm.reset();
 
     this.userForm.patchValue({
@@ -230,6 +241,7 @@ export class UserListComponent implements OnInit {
     this.isDialogVisible.set(false);
     this.isEditMode.set(false);
     this.selectedUserId.set(null);
+    this.editingAssignedProcesses.set([]);
     this.userForm.reset();
   }
 

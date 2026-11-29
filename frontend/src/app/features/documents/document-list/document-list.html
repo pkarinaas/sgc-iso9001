@@ -82,6 +82,23 @@
             />
           </p-iconfield>
 
+          <!-- Process filter -->
+          <p-select
+            #processSelect
+            id="select-doc-process-filter"
+            size="small"
+            [options]="processFilterOptions()"
+            [(ngModel)]="selectedProcess"
+            (onChange)="onProcessChange($event, dt, processSelect)"
+            optionLabel="name"
+            optionValue="code"
+            [loading]="processService.loading()"
+            placeholder="Todos los procesos"
+            [showClear]="true"
+            class="doc-list-filters__select"
+            appendTo="body"
+          />
+
           <!-- Status filter -->
           <p-select
             #statusSelect
@@ -436,9 +453,10 @@
       <p-select
         id="select-doc-area"
         formControlName="process_area"
-        [options]="processAreaOptions"
-        optionLabel="label"
-        optionValue="value"
+        [options]="uploadProcessOptions()"
+        optionLabel="name"
+        optionValue="code"
+        [loading]="processService.loading()"
         appendTo="body"
         placeholder="Seleccione el proceso"
         class="w-full doc-form-select"
@@ -559,9 +577,10 @@
       <p-select
         id="select-edit-doc-area"
         formControlName="process_area"
-        [options]="processAreaOptions"
-        optionLabel="label"
-        optionValue="value"
+        [options]="editProcessOptions()"
+        optionLabel="name"
+        optionValue="code"
+        [loading]="processService.loading()"
         appendTo="body"
         placeholder="Seleccione el proceso"
         class="w-full doc-form-select"

@@ -47,13 +47,14 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { AuthService } from '../../../core/services/auth.service';
 import { DocumentService } from '../../../core/services/document.service';
+import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
 import type {
   Document,
   DocumentStatus,
   DriveSyncSnapshot,
 } from '../../../core/models/document.model';
-import { PROCESS_AREAS } from '../../../core/constants/process-area.constant';
+import type { Process } from '../../../core/models/process.model';
 
 interface DateRangeFilter {
   start: Date | null;
@@ -73,12 +74,18 @@ export interface FileSelectionEvent {
   currentFiles?: File[];
 }
 
+export interface ProcessFilterOption {
+  name: string;
+  code: string | null;
+}
+
 /**
  * DocumentListComponent displays a filterable, paginated table of controlled
  * documents sourced from `public.documents` via `DocumentService`.
  *
  * Filter capabilities:
  *  - Global text search on `title` and `code`.
+ *  - Process dropdown filter.
  *  - Status dropdown filter.
  *  - Start and end date filters on `updated_at`.
  */
@@ -113,6 +120,7 @@ export interface FileSelectionEvent {
 export class DocumentListComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly documentService = inject(DocumentService);
+  readonly processService = inject(ProcessService);
 
   private readonly _currentUserRoles = signal<string[] | null>(null);
 
@@ -181,6 +189,9 @@ export class DocumentListComponent implements OnInit {
 
   /** Reference to the status filter p-select component. */
   @ViewChild('statusSelect') statusSelect?: Select;
+
+  /** Reference to the process filter p-select component. */
+  @ViewChild('processSelect') processSelect?: Select;
 
   // Dialog state
 
@@ -270,8 +281,17 @@ export class DocumentListComponent implements OnInit {
   /** Maximum allowed PDF file size in bytes (5 MB). */
   static readonly MAX_FILE_SIZE_BYTES = 5_242_880;
 
-  /** Available process/area options for document categorization. */
-  readonly processAreaOptions = PROCESS_AREAS;
+  /** Process code of the document currently opened in the edit modal. */
+  private readonly editingDocumentProcess = signal<string | null>(null);
+
+  /** Active processes available when uploading a new document. */
+  readonly uploadProcessOptions = computed<Process[]>(() => this.processService.activeProcesses());
+
+  /** Process options available when editing an existing document (preserving inactive assignments). */
+  readonly editProcessOptions = computed<Process[]>(() => {
+    const currentCode = this.editingDocumentProcess();
+    return this.processService.getSelectableProcesses(currentCode ? [currentCode] : []);
+  });
 
   // Reactive form for uploading new document
 
@@ -318,13 +338,52 @@ export class DocumentListComponent implements OnInit {
     this._selectedStatus.set(value);
   }
 
+  private readonly _selectedProcess = signal<string | null>(null);
+
+  /** Currently selected process filter code (null = all processes). */
+  get selectedProcess(): string | null {
+    return this._selectedProcess();
+  }
+
+  set selectedProcess(value: string | null) {
+    this._selectedProcess.set(value);
+  }
+
+  /** Dynamic process options for the Master List toolbar filter. */
+  readonly processFilterOptions = computed<ProcessFilterOption[]>(() => {
+    this.processService.processes();
+    const uniqueDocumentCodes = Array.from(
+      new Set(
+        this.documentService
+          .documents()
+          .map((doc) => doc.process_area?.trim() ?? '')
+          .filter((code) => code.length > 0),
+      ),
+    );
+    const selectableProcesses = this.processService.getSelectableProcesses(uniqueDocumentCodes);
+    return [
+      { name: 'Todos los procesos', code: null },
+      ...selectableProcesses.map((process) => ({
+        name: process.name,
+        code: process.code,
+      })),
+    ];
+  });
+
   private readonly _displayedDocuments = computed(() => {
     const all = this.documentService.documents();
     const status = this._selectedStatus();
-    if (status === 'OBSOLETE') {
-      return all;
-    }
-    return all.filter((doc) => doc.status !== 'OBSOLETE');
+    const selectedProcess = this._selectedProcess()?.trim().toLowerCase() ?? null;
+
+    return all.filter((doc) => {
+      if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+        return false;
+      }
+      if (selectedProcess) {
+        return (doc.process_area ?? '').trim().toLowerCase() === selectedProcess;
+      }
+      return true;
+    });
   });
 
   /**
@@ -385,6 +444,15 @@ export class DocumentListComponent implements OnInit {
         return true;
       },
     );
+    this.filterService.register(
+      'processEquals',
+      (value: string | null | undefined, filter: string | null | undefined): boolean => {
+        const normalizedFilter = filter?.trim().toLowerCase();
+        if (!normalizedFilter) return true;
+        if (!value) return false;
+        return value.trim().toLowerCase() === normalizedFilter;
+      },
+    );
     this.primeNG.setTranslation({
       noFileChosenMessage: 'Ningún archivo seleccionado',
       fileChosenMessage: '{0} archivos seleccionados',
@@ -396,7 +464,10 @@ export class DocumentListComponent implements OnInit {
       const legacyRole = await this.authService.getUserRole();
       this.currentUserRoles = legacyRole ? [legacyRole] : [];
     }
-    await this.documentService.loadDocuments();
+    await Promise.all([
+      this.documentService.loadDocuments(),
+      this.processService.getProcesses(true).catch(() => []),
+    ]);
     this.resumePendingDriveSyncPolling();
   }
 
@@ -414,6 +485,17 @@ export class DocumentListComponent implements OnInit {
     this.selectedStatus = event.value;
     dt.filter(event.value, 'status', 'equals');
     (statusSelect ?? this.statusSelect)?.hide();
+  }
+
+  /** Handles changes to the process filter dropdown and ensures the dropdown closes. */
+  onProcessChange(
+    event: { value: string | null },
+    dt?: Table,
+    processSelect?: Select,
+  ): void {
+    this.selectedProcess = event.value;
+    (dt ?? this.documentsTable)?.filter(event.value, 'process_area', 'processEquals');
+    (processSelect ?? this.processSelect)?.hide();
   }
 
   /** Handles changes to the date range filters. */
@@ -462,9 +544,7 @@ export class DocumentListComponent implements OnInit {
    * @returns Formatted label.
    */
   getProcessAreaLabel(area: string | null | undefined): string {
-    if (!area) return 'N/A';
-    const found = this.processAreaOptions.find((p) => p.value === area);
-    return found ? found.label : area;
+    return this.processService.getProcessLabel(area, 'N/A');
   }
 
   /**
@@ -507,6 +587,7 @@ export class DocumentListComponent implements OnInit {
   exportPdf(): void {
     const docs = this.getDocumentsToExport();
     const doc = new jsPDF();
+    const activeProcess = this.selectedProcess?.trim() || null;
 
     // Header title and metadata
     doc.setFontSize(16);
@@ -517,8 +598,11 @@ export class DocumentListComponent implements OnInit {
     doc.setTextColor(100, 116, 139);
     doc.text(`Fecha de exportación: ${new Date().toLocaleDateString('es-ES')}`, 14, 25);
     doc.text(`Total de documentos: ${docs.length}`, 14, 30);
+    if (activeProcess) {
+      doc.text(`Proceso: ${this.getProcessAreaLabel(activeProcess)}`, 14, 35);
+    }
 
-    const head = [['Código', 'Título', 'Área / Proceso', 'Versión', 'Estado', 'Fecha']];
+    const head = [['Código', 'Título', 'Proceso', 'Versión', 'Estado', 'Fecha']];
     const body = docs.map((d) => [
       d.code || 'S/C',
       d.title || '',
@@ -531,7 +615,7 @@ export class DocumentListComponent implements OnInit {
     autoTable(doc, {
       head,
       body,
-      startY: 35,
+      startY: activeProcess ? 40 : 35,
       styles: {
         fontSize: 8,
         cellPadding: 3,
@@ -558,7 +642,7 @@ export class DocumentListComponent implements OnInit {
     const data = docs.map((d) => ({
       'Código': d.code || 'S/C',
       'Título': d.title || '',
-      'Área / Proceso': this.getProcessAreaLabel(d.process_area),
+      'Proceso': this.getProcessAreaLabel(d.process_area),
       'Versión': this.formatVersion(d.version),
       'Estado': this.getStatusLabel(d.status),
       'Fecha': this.getFormattedDocumentDate(d),
@@ -828,6 +912,7 @@ export class DocumentListComponent implements OnInit {
    */
   openEditDocumentModal(doc: Document): void {
     this.editingDocument = doc;
+    this.editingDocumentProcess.set(doc.process_area ?? null);
     this.editDocumentForm.reset();
     this.editDocumentForm.patchValue({
       title: doc.title,
@@ -843,6 +928,7 @@ export class DocumentListComponent implements OnInit {
   closeEditDocumentModal(): void {
     this.isEditModalVisible = false;
     this.editingDocument = null;
+    this.editingDocumentProcess.set(null);
     this.editDocumentForm.reset();
   }
 

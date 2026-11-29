@@ -6,7 +6,9 @@ import { MessageService, ConfirmationService } from 'primeng/api';
 import { Table } from 'primeng/table';
 import { UserListComponent } from './user-list';
 import { UserService } from '../../../core/services/user.service';
+import { ProcessService } from '../../../core/services/process.service';
 import type { Role, User } from '../../../core/models/user.model';
+import type { Process } from '../../../core/models/process.model';
 
 describe('UserListComponent', () => {
   let component: UserListComponent;
@@ -79,10 +81,67 @@ describe('UserListComponent', () => {
     toggleUserStatus: vi.fn().mockResolvedValue({ error: null }),
   };
 
+  const mockProcesses: Process[] = [
+    {
+      id: 'proc-1',
+      code: 'quimica_clinica',
+      name: 'Química Clínica',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-2',
+      code: 'hematologia',
+      name: 'Hematología',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-3',
+      code: 'bacteriologia',
+      name: 'Bacteriología',
+      description: null,
+      is_active: false,
+      created_at: '',
+      updated_at: '',
+    },
+  ];
+
+  const mockProcessService = {
+    processes: signal<Process[]>(mockProcesses),
+    activeProcesses: signal<Process[]>(mockProcesses.filter((p) => p.is_active)),
+    loading: signal<boolean>(false),
+    getProcesses: vi.fn().mockResolvedValue(mockProcesses),
+    getSelectableProcesses: vi.fn((assigned: readonly string[] = []) => {
+      const active = mockProcesses.filter((p) => p.is_active);
+      const extras = assigned
+        .filter((code) => !active.some((p) => p.code === code))
+        .map(
+          (code) =>
+            mockProcesses.find((p) => p.code === code) ?? {
+              id: code,
+              code,
+              name: code,
+              description: null,
+              is_active: false,
+              created_at: '',
+              updated_at: '',
+            },
+        );
+      return [...active, ...extras];
+    }),
+  };
+
   beforeEach(async () => {
     vi.clearAllMocks();
     mockUserService.users.set([...mockUsers]);
     mockUserService.roles.set([...mockRoles]);
+    mockProcessService.processes.set([...mockProcesses]);
+    mockProcessService.activeProcesses.set(mockProcesses.filter((p) => p.is_active));
     await TestBed.configureTestingModule({
       imports: [UserListComponent],
       providers: [
@@ -90,6 +149,7 @@ describe('UserListComponent', () => {
         MessageService,
         ConfirmationService,
         { provide: UserService, useValue: mockUserService },
+        { provide: ProcessService, useValue: mockProcessService },
       ],
     }).compileComponents();
 
@@ -248,5 +308,27 @@ describe('UserListComponent', () => {
     component.onRoleFilterChange(null);
     fixture.detectChanges();
     expect(component.filteredUsers()).toHaveLength(2);
+  });
+
+  it('should load active processes for create mode and preserve inactive assigned processes on edit', () => {
+    expect(mockProcessService.getProcesses).toHaveBeenCalledWith(true);
+
+    component.openCreateDialog();
+    expect(component.processOptions().map((p) => p.code)).toEqual([
+      'quimica_clinica',
+      'hematologia',
+    ]);
+
+    component.openEditDialog({
+      ...mockUsers[0],
+      assigned_processes: ['bacteriologia'],
+    });
+    const editOptions = component.processOptions();
+    expect(editOptions.map((p) => p.code)).toEqual([
+      'quimica_clinica',
+      'hematologia',
+      'bacteriologia',
+    ]);
+    expect(editOptions.find((p) => p.code === 'bacteriologia')?.name).toBe('Bacteriología');
   });
 });

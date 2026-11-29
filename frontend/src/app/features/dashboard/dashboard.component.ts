@@ -28,6 +28,7 @@ import { PdfViewerComponent } from '../../shared/components/pdf-viewer/pdf-viewe
 import { AuthService } from '../../core/services/auth.service';
 import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
+import { ProcessService } from '../../core/services/process.service';
 import type { Document } from '../../core/models/document.model';
 import { extractRoleNames, type User } from '../../core/models/user.model';
 import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/dashboard.model';
@@ -62,6 +63,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   readonly authService = inject(AuthService);
   readonly documentService = inject(DocumentService);
   readonly dashboardService = inject(DashboardService);
+  readonly processService = inject(ProcessService);
   readonly messageService = inject(MessageService);
   readonly cdr = inject(ChangeDetectorRef);
 
@@ -185,7 +187,10 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   async loadPendingDocuments(): Promise<void> {
     this.isLoading.set(true);
     try {
-      const user = await this.authService.getCurrentUserProfile();
+      const [user] = await Promise.all([
+        this.authService.getCurrentUserProfile(),
+        this.processService.getProcesses(true).catch(() => []),
+      ]);
       this.currentUser.set(user);
       if (user?.id && user.assigned_processes?.length) {
         this.pendingDocuments = await this.documentService.getPendingDocuments(
@@ -282,23 +287,15 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
    * @returns Formatted label.
    */
   formatProcessArea(area: string | null | undefined): string {
-    if (!area) return 'General';
-    const areaLabels: Record<string, string> = {
-      calidad: 'Calidad',
-      direccion: 'Dirección',
-      quimica_clinica: 'Química Clínica',
-      hematologia: 'Hematología',
-      microbiologia: 'Microbiología',
-      inmunologia: 'Inmunología',
-      recursos_humanos: 'Recursos Humanos',
-      administracion: 'Administración',
-      mantenimiento: 'Mantenimiento',
-      compras: 'Compras',
-    };
-    return (
-      areaLabels[area.toLowerCase()] ||
-      area.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase())
-    );
+    const trimmed = area?.trim();
+    if (!trimmed) {
+      return 'General';
+    }
+    const resolved = this.processService.getProcessLabel(trimmed, 'General');
+    if (resolved !== trimmed) {
+      return resolved;
+    }
+    return trimmed.replace(/_/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase());
   }
 
   /**
