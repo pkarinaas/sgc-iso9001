@@ -7,12 +7,13 @@ import type { Table } from 'primeng/table';
 import type { Select } from 'primeng/select';
 
 const mockSavePdf = vi.fn();
+const mockPdfText = vi.fn();
 vi.mock('jspdf', () => {
   return {
     default: class MockJsPDF {
       setFontSize = vi.fn();
       setTextColor = vi.fn();
-      text = vi.fn();
+      text = mockPdfText;
       save = mockSavePdf;
     },
   };
@@ -365,6 +366,71 @@ describe('DocumentListComponent', () => {
     component.onStatusChange({ value: 'REVIEWED' }, mockTable, mockSelect);
 
     expect(mockSelect.hide).toHaveBeenCalled();
+  });
+
+  it('should render process filter select and load dynamic options from ProcessService including historical document processes', () => {
+    mockDocumentService.documents.set([
+      { ...mockDocuments[0], id: 'doc-q', process_area: 'quimica_clinica' },
+      { ...mockDocuments[0], id: 'doc-legacy', process_area: 'legacy_inactivo' },
+    ]);
+    fixture.detectChanges();
+
+    const processSelectEl = fixture.nativeElement.querySelector(
+      '.doc-list-filters #select-doc-process-filter',
+    ) as HTMLElement | null;
+    expect(processSelectEl).not.toBeNull();
+    expect(component.selectedProcess).toBeNull();
+
+    expect(component.processFilterOptions()).toEqual([
+      { name: 'Todos los procesos', code: null },
+      { name: 'Química Clínica', code: 'quimica_clinica' },
+      { name: 'Hematología', code: 'hematologia' },
+      { name: 'Proceso Histórico Inactivo', code: 'legacy_inactivo' },
+    ]);
+  });
+
+  it('should update selectedProcess, filter table and displayedDocuments reactively, and reset on clear', () => {
+    mockDocumentService.documents.set([
+      {
+        ...mockDocuments[0],
+        id: 'doc-q',
+        code: 'SGC-QC-001',
+        title: 'Protocolo Química',
+        process_area: 'quimica_clinica',
+      },
+      {
+        ...mockDocuments[0],
+        id: 'doc-h',
+        code: 'SGC-HM-001',
+        title: 'Protocolo Hematología',
+        process_area: 'hematologia',
+      },
+    ]);
+    fixture.detectChanges();
+
+    const filterSpy = vi.fn();
+    const mockTable = { filter: filterSpy } as unknown as Table;
+    const mockSelect = { hide: vi.fn() } as unknown as Select;
+
+    component.onProcessChange({ value: 'quimica_clinica' }, mockTable, mockSelect);
+    fixture.detectChanges();
+
+    expect(component.selectedProcess).toBe('quimica_clinica');
+    expect(filterSpy).toHaveBeenCalledWith('quimica_clinica', 'process_area', 'processEquals');
+    expect(mockSelect.hide).toHaveBeenCalled();
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-q']);
+
+    const renderedText =
+      (fixture.nativeElement.querySelector('tbody') as HTMLElement | null)?.textContent ?? '';
+    expect(renderedText).toContain('Protocolo Química');
+    expect(renderedText).not.toContain('Protocolo Hematología');
+
+    component.onProcessChange({ value: null }, mockTable, mockSelect);
+    fixture.detectChanges();
+
+    expect(component.selectedProcess).toBeNull();
+    expect(filterSpy).toHaveBeenCalledWith(null, 'process_area', 'processEquals');
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-q', 'doc-h']);
   });
 
   // Deletion logic and permissions
@@ -1281,6 +1347,60 @@ describe('DocumentListComponent', () => {
           expect.any(Blob),
           'listado_maestro_sgc.xlsx',
         );
+      });
+
+      it('should export only process-filtered documents to PDF and Excel and include active process in PDF header', () => {
+        mockDocumentService.documents.set([
+          {
+            ...mockDocuments[0],
+            id: 'doc-q',
+            code: 'SGC-QC-001',
+            title: 'Protocolo Química',
+            process_area: 'quimica_clinica',
+          },
+          {
+            ...mockDocuments[0],
+            id: 'doc-h',
+            code: 'SGC-HM-001',
+            title: 'Protocolo Hematología',
+            process_area: 'hematologia',
+          },
+        ]);
+        fixture.detectChanges();
+
+        mockPdfText.mockClear();
+        mockAutoTable.mockClear();
+        mockSavePdf.mockClear();
+        mockSaveAs.mockClear();
+        const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+
+        component.exportPdf();
+        expect(mockAutoTable.mock.calls[0][1].startY).toBe(35);
+        expect(
+          mockPdfText.mock.calls.some((call) => String(call[0]).startsWith('Proceso: ')),
+        ).toBe(false);
+
+        mockPdfText.mockClear();
+        mockAutoTable.mockClear();
+
+        component.onProcessChange({ value: 'quimica_clinica' });
+        fixture.detectChanges();
+
+        component.exportPdf();
+        expect(
+          mockPdfText.mock.calls.some((call) => call[0] === 'Proceso: Química Clínica'),
+        ).toBe(true);
+        const pdfConfig = mockAutoTable.mock.calls[0][1];
+        expect(pdfConfig.startY).toBe(40);
+        expect(pdfConfig.body).toHaveLength(1);
+        expect(pdfConfig.body[0][0]).toBe('SGC-QC-001');
+        expect(pdfConfig.body[0][2]).toBe('Química Clínica');
+
+        component.exportExcel();
+        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows).toHaveLength(1);
+        expect(exportedRows[0]['Código']).toBe('SGC-QC-001');
+        expect(exportedRows[0]['Proceso']).toBe('Química Clínica');
       });
     });
 

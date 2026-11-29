@@ -82,6 +82,23 @@
             />
           </p-iconfield>
 
+          <!-- Process filter -->
+          <p-select
+            #processSelect
+            id="select-doc-process-filter"
+            size="small"
+            [options]="processFilterOptions()"
+            [(ngModel)]="selectedProcess"
+            (onChange)="onProcessChange($event, dt, processSelect)"
+            optionLabel="name"
+            optionValue="code"
+            [loading]="processService.loading()"
+            placeholder="Todos los procesos"
+            [showClear]="true"
+            class="doc-list-filters__select"
+            appendTo="body"
+          />
+
           <!-- Status filter -->
           <p-select
             #statusSelect
