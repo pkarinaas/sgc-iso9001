@@ -95,13 +95,16 @@ describe('ProcessListComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create and display process catalog headers and Spanish status badges', () => {
+  it('should create, default status filter to active processes, and display headers', () => {
     expect(component).toBeTruthy();
     expect(mockProcessService.getProcesses).toHaveBeenCalledWith(true);
+    expect(component.selectedStatus).toBe(true);
+    expect(component.selectedStatusFilter()).toBe(true);
 
     const el = fixture.nativeElement as HTMLElement;
     expect(el.querySelector('h1')?.textContent).toContain('Gestión de Procesos');
     expect(el.querySelector('#btn-new-process')?.textContent).toContain('Nuevo Proceso');
+    expect(el.querySelector('#select-process-status-filter')?.textContent).toContain('Activos');
 
     const headers = Array.from(el.querySelectorAll('th')).map((th) => th.textContent?.trim());
     expect(headers.some((h) => h?.includes('Nombre'))).toBe(true);
@@ -112,12 +115,11 @@ describe('ProcessListComponent', () => {
     expect(headers.some((h) => h?.includes('Acciones'))).toBe(true);
 
     const rows = el.querySelectorAll('tbody tr');
-    expect(rows).toHaveLength(2);
+    expect(rows).toHaveLength(1);
     expect(rows[0].textContent).toContain('Química Clínica');
     expect(rows[0].textContent).toContain('quimica_clinica');
     expect(rows[0].textContent).toContain('Activo');
-    expect(rows[1].textContent).toContain('Hematología');
-    expect(rows[1].textContent).toContain('Inactivo');
+    expect(el.querySelector('tbody')?.textContent).not.toContain('Hematología');
   });
 
   it('should filter processes reactively by search text and status and display empty state', () => {
@@ -138,6 +140,19 @@ describe('ProcessListComponent', () => {
 
     expect(component.filteredProcesses()).toHaveLength(1);
     expect(component.filteredProcesses()[0].id).toBe('proc-2');
+    const inactiveRows = el.querySelectorAll('tbody tr');
+    expect(inactiveRows).toHaveLength(1);
+    expect(inactiveRows[0].textContent).toContain('Hematología');
+    expect(inactiveRows[0].textContent).toContain('Inactivo');
+
+    component.onStatusFilterChange(null);
+    fixture.detectChanges();
+
+    expect(component.filteredProcesses()).toHaveLength(2);
+    const allRows = el.querySelectorAll('tbody tr');
+    expect(allRows).toHaveLength(2);
+    expect(allRows[0].textContent).toContain('Química Clínica');
+    expect(allRows[1].textContent).toContain('Hematología');
 
     searchInput.value = 'Inexistente';
     searchInput.dispatchEvent(new Event('input'));

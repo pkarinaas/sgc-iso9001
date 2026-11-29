@@ -91,10 +91,10 @@ export class ProcessListComponent implements OnInit {
   globalFilterValue = '';
 
   /** Reactive status filter (null = all, true = active, false = inactive). */
-  readonly selectedStatusFilter = signal<boolean | null>(null);
+  readonly selectedStatusFilter = signal<boolean | null>(true);
 
   /** Two-way bound model for the status dropdown. */
-  selectedStatus: boolean | null = null;
+  selectedStatus: boolean | null = true;
 
   /** Available status filter options. */
   readonly statusOptions: StatusFilterOption[] = [
