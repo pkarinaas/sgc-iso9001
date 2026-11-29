@@ -41,6 +41,8 @@ export const routes: Routes = [
       },
       {
         path: 'reportes',
+        canActivate: [authGuard, roleGuard],
+        data: { roles: ['ADMIN'] },
         component: AuditReportsComponent,
       },
       {
