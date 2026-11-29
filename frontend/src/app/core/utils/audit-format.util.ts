@@ -83,7 +83,7 @@ function formatUpdatedFieldLabel(field: string): string {
   const fieldLabels: Record<string, string> = {
     title: 'Título',
     code: 'Código',
-    process_area: 'Área / Proceso',
+    process_area: 'Proceso',
   };
   return fieldLabels[field] ?? field;
 }

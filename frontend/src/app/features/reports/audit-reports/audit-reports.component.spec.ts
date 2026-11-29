@@ -397,14 +397,15 @@ describe('AuditReportsComponent', () => {
       ]);
     });
 
-    it('should render table columns for Documento, Área/Proceso, Usuario, Rol, and Fecha de Lectura', () => {
+    it('should render table columns for Documento, Proceso, Usuario, Rol, and Fecha de Lectura', () => {
       const compiled = fixture.nativeElement as HTMLElement;
       const thElements = Array.from(compiled.querySelectorAll('th')).map((th) =>
         th.textContent?.trim(),
       );
 
       expect(thElements.some((t) => t?.includes('Documento'))).toBe(true);
-      expect(thElements.some((t) => t?.includes('Área') || t?.includes('Proceso'))).toBe(true);
+      expect(thElements.some((t) => t?.includes('Proceso'))).toBe(true);
+      expect(thElements.some((t) => t?.includes('Área'))).toBe(false);
       expect(thElements.some((t) => t?.includes('Usuario'))).toBe(true);
       expect(thElements.some((t) => t?.includes('Rol'))).toBe(true);
       expect(thElements.some((t) => t?.includes('Fecha de Lectura'))).toBe(true);
@@ -570,6 +571,8 @@ describe('AuditReportsComponent', () => {
       const exportedData = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
       expect(exportedData).toHaveLength(1);
       expect(exportedData[0]['Documento']).toContain('SGC-PR-002');
+      expect(exportedData[0]).toHaveProperty('Proceso');
+      expect(exportedData[0]).not.toHaveProperty('Área / Proceso');
       expect(exportedData[0]['Usuario']).toBe('María López');
       expect(exportedData[0]['Rol']).toBe('Revisor');
       expect(exportedData[0]).toHaveProperty('Fecha de Lectura');
@@ -739,6 +742,18 @@ describe('AuditReportsComponent', () => {
       expect(sanitizeForPdf('Estado: Revisado \u2192 Aprobado — “Revisión” ‘v01’')).toBe(
         'Estado: Revisado -> Aprobado - "Revisión" \'v01\'',
       );
+    });
+
+    it('should format DOCUMENT_UPDATED process_area field using "Proceso" instead of "Área"', () => {
+      const updatedEntry: AuditLogEntry = {
+        ...mockAuditLogs[0],
+        action: 'DOCUMENT_UPDATED',
+        details: { changed_fields: ['title', 'process_area'] },
+      };
+
+      const detail = component.getAuditDetail(updatedEntry);
+      expect(detail).toBe('Campos actualizados: Título, Proceso');
+      expect(detail).not.toContain('Área');
     });
   });
 });

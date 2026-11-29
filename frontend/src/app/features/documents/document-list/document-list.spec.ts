@@ -1253,7 +1253,7 @@ describe('DocumentListComponent', () => {
         expect(callArgs.head[0]).toEqual([
           'Código',
           'Título',
-          'Área / Proceso',
+          'Proceso',
           'Versión',
           'Estado',
           'Fecha',
@@ -1271,6 +1271,8 @@ describe('DocumentListComponent', () => {
 
         expect(jsonToSheetSpy).toHaveBeenCalled();
         const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows[0]).toHaveProperty('Proceso');
+        expect(exportedRows[0]).not.toHaveProperty('Área / Proceso');
         expect(exportedRows[0]).toHaveProperty('Fecha');
         expect(exportedRows[0]['Fecha']).toBe(
           component.getFormattedDocumentDate(mockDocuments[0]),

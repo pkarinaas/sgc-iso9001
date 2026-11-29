@@ -530,7 +530,7 @@ export class DocumentListComponent implements OnInit {
     doc.text(`Fecha de exportación: ${new Date().toLocaleDateString('es-ES')}`, 14, 25);
     doc.text(`Total de documentos: ${docs.length}`, 14, 30);
 
-    const head = [['Código', 'Título', 'Área / Proceso', 'Versión', 'Estado', 'Fecha']];
+    const head = [['Código', 'Título', 'Proceso', 'Versión', 'Estado', 'Fecha']];
     const body = docs.map((d) => [
       d.code || 'S/C',
       d.title || '',
@@ -570,7 +570,7 @@ export class DocumentListComponent implements OnInit {
     const data = docs.map((d) => ({
       'Código': d.code || 'S/C',
       'Título': d.title || '',
-      'Área / Proceso': this.getProcessAreaLabel(d.process_area),
+      'Proceso': this.getProcessAreaLabel(d.process_area),
       'Versión': this.formatVersion(d.version),
       'Estado': this.getStatusLabel(d.status),
       'Fecha': this.getFormattedDocumentDate(d),
