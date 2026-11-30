@@ -995,7 +995,7 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Opens the change status dialog modal for a selected document,
-   * filtering available states based on current document status.
+   * filtering available states strictly by current document status and active user roles.
    *
    * @param doc - The document whose status is to be modified.
    */
@@ -1003,9 +1003,7 @@ export class DocumentListComponent implements OnInit {
     // Ensure PDF viewer modal is not concurrently visible
     this.isPdfViewerVisible = false;
     this.documentToChange = doc;
-    this.availableStates = (this.allowedTransitions[doc.status] ?? []).filter(
-      (option) => option.value !== 'DISCONTINUED' || this.canDiscontinue(doc),
-    );
+    this.availableStates = this.getAvailableTransitions(doc);
     this.selectedNewStatus = this.availableStates.length > 0 ? this.availableStates[0].value : null;
     this.isStatusModalVisible = true;
     this.cdr.markForCheck();
@@ -1230,33 +1228,54 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Determines whether the user has permissions to transition a document's status,
-   * evaluating the union of all assigned roles against Supabase RLS:
-   *  - 'ADMIN': Can transition 'DRAFT', 'REVIEWED', 'APPROVED'.
-   *  - 'EDITOR': Can transition 'DRAFT'.
-   *  - 'REVIEWER': Can transition 'DRAFT' or 'REVIEWED'.
-   *  - 'APPROVER': Can transition 'REVIEWED' or 'APPROVED'.
+   * Resolves the allowed target status options for a document based on its current status
+   * and the union of active user roles, matching Supabase RLS and DB transition rules:
+   *  - 'ADMIN': All allowed transitions for 'DRAFT', 'REVIEWED', and 'APPROVED'.
+   *  - 'EDITOR': Cannot change document lifecycle status (DRAFT metadata edits only).
+   *  - 'REVIEWER': Can transition 'DRAFT' -> 'REVIEWED' and 'REVIEWED' -> 'DRAFT'.
+   *  - 'APPROVER': Can transition 'REVIEWED' -> 'APPROVED' / 'DRAFT', and 'APPROVED' -> 'OBSOLETE' / 'DISCONTINUED'.
    *  - 'READER': Cannot transition any document.
-   *  - 'OBSOLETE' and 'DISCONTINUED' documents cannot transition in any role.
+   *  - 'OBSOLETE' and 'DISCONTINUED' are terminal states with no transitions.
    */
-  canChangeStatus(doc: Document, role?: string | readonly string[]): boolean {
+  getAvailableTransitions(
+    doc: Document,
+    role?: string | readonly string[],
+  ): { label: string; value: DocumentStatus }[] {
     const roles = this.resolveRoles(role);
     if (roles.length === 0 || doc.status === 'OBSOLETE' || doc.status === 'DISCONTINUED') {
-      return false;
+      return [];
     }
+
+    const baseTransitions = this.allowedTransitions[doc.status] ?? [];
     if (roles.includes('ADMIN')) {
-      return true;
+      return [...baseTransitions];
     }
-    if (doc.status === 'DRAFT') {
-      return roles.includes('EDITOR') || roles.includes('REVIEWER');
+
+    const allowedTargets = new Set<DocumentStatus>();
+    if (doc.status === 'DRAFT' && roles.includes('REVIEWER')) {
+      allowedTargets.add('REVIEWED');
+    } else if (doc.status === 'REVIEWED') {
+      if (roles.includes('REVIEWER')) {
+        allowedTargets.add('DRAFT');
+      }
+      if (roles.includes('APPROVER')) {
+        allowedTargets.add('APPROVED');
+        allowedTargets.add('DRAFT');
+      }
+    } else if (doc.status === 'APPROVED' && roles.includes('APPROVER')) {
+      allowedTargets.add('OBSOLETE');
+      allowedTargets.add('DISCONTINUED');
     }
-    if (doc.status === 'REVIEWED') {
-      return roles.includes('REVIEWER') || roles.includes('APPROVER');
-    }
-    if (doc.status === 'APPROVED') {
-      return roles.includes('APPROVER');
-    }
-    return false;
+
+    return baseTransitions.filter((option) => allowedTargets.has(option.value));
+  }
+
+  /**
+   * Determines whether the user has permissions to transition a document's status,
+   * evaluating the union of all assigned roles against Supabase RLS.
+   */
+  canChangeStatus(doc: Document, role?: string | readonly string[]): boolean {
+    return this.getAvailableTransitions(doc, role).length > 0;
   }
 
   /**

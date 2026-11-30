@@ -765,8 +765,8 @@ describe('DocumentListComponent', () => {
       });
     });
 
-    it('canChangeStatus for EDITOR: only allows transitioning DRAFT documents', () => {
-      expect(component.canChangeStatus(draftDoc, 'EDITOR')).toBe(true);
+    it('canChangeStatus for EDITOR: returns false for all states (DRAFT edits only)', () => {
+      expect(component.canChangeStatus(draftDoc, 'EDITOR')).toBe(false);
       expect(component.canChangeStatus(reviewedDoc, 'EDITOR')).toBe(false);
       expect(component.canChangeStatus(approvedDoc, 'EDITOR')).toBe(false);
     });
@@ -787,6 +787,38 @@ describe('DocumentListComponent', () => {
       expect(component.canChangeStatus(draftDoc, 'ADMIN')).toBe(true);
       expect(component.canChangeStatus(reviewedDoc, 'ADMIN')).toBe(true);
       expect(component.canChangeStatus(approvedDoc, 'ADMIN')).toBe(true);
+    });
+
+    it('openStatusModal should expose only role-permitted transitions for REVIEWER, APPROVER, EDITOR, and READER', () => {
+      component.currentUserRole = 'REVIEWER';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([{ label: 'Revisado', value: 'REVIEWED' }]);
+      component.openStatusModal(reviewedDoc);
+      expect(component.availableStates).toEqual([{ label: 'Borrador', value: 'DRAFT' }]);
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([]);
+
+      component.currentUserRole = 'APPROVER';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([]);
+      component.openStatusModal(reviewedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Aprobado', value: 'APPROVED' },
+        { label: 'Borrador', value: 'DRAFT' },
+      ]);
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'EDITOR';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([]);
+
+      component.currentUserRole = 'READER';
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([]);
     });
 
     it('canDiscontinue should allow only ADMIN and APPROVER on APPROVED documents and block all others', () => {
@@ -827,7 +859,7 @@ describe('DocumentListComponent', () => {
 
       component.currentUserRole = 'READER';
       component.openStatusModal(approvedDoc);
-      expect(component.availableStates).toEqual([{ label: 'Obsoleto', value: 'OBSOLETE' }]);
+      expect(component.availableStates).toEqual([]);
     });
 
     it('should require irreversible Spanish confirmation in status modal before persisting DISCONTINUED and keep modal open on cancel', async () => {
