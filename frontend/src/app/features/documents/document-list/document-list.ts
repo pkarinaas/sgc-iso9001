@@ -272,8 +272,12 @@ export class DocumentListComponent implements OnInit {
         { label: 'Aprobado', value: 'APPROVED' },
         { label: 'Borrador', value: 'DRAFT' },
       ],
-      APPROVED: [{ label: 'Obsoleto', value: 'OBSOLETE' }],
+      APPROVED: [
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ],
       OBSOLETE: [],
+      DISCONTINUED: [],
     };
 
   // Form constants
@@ -379,6 +383,9 @@ export class DocumentListComponent implements OnInit {
       if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
         return false;
       }
+      if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
+        return false;
+      }
       if (selectedProcess) {
         return (doc.process_area ?? '').trim().toLowerCase() === selectedProcess;
       }
@@ -388,8 +395,8 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Computed list of documents to display in the table.
-   * By default ('Todos los estados' or null), documents with status 'OBSOLETE' are hidden.
-   * Obsolete documents are only displayed if the user explicitly selects 'OBSOLETE' from the status dropdown filter.
+   * By default ('Todos los estados' or null), documents with status 'OBSOLETE' or 'DISCONTINUED' are hidden.
+   * They are displayed only when explicitly selected in the status dropdown filter.
    */
   get displayedDocuments(): Document[] {
     return this._displayedDocuments();
@@ -402,6 +409,7 @@ export class DocumentListComponent implements OnInit {
     { label: 'Revisado', value: 'REVIEWED' },
     { label: 'Aprobado', value: 'APPROVED' },
     { label: 'Obsoleto', value: 'OBSOLETE' },
+    { label: 'Dado de baja', value: 'DISCONTINUED' },
   ];
 
   /** Date range filter values. */
@@ -517,6 +525,7 @@ export class DocumentListComponent implements OnInit {
       REVIEWED: 'Revisado',
       APPROVED: 'Aprobado',
       OBSOLETE: 'Obsoleto',
+      DISCONTINUED: 'Dado de baja',
     };
     return labels[status] ?? status;
   }
@@ -911,6 +920,9 @@ export class DocumentListComponent implements OnInit {
    * @param doc - The document to edit.
    */
   openEditDocumentModal(doc: Document): void {
+    if (doc.status === 'DISCONTINUED') {
+      return;
+    }
     this.editingDocument = doc;
     this.editingDocumentProcess.set(doc.process_area ?? null);
     this.editDocumentForm.reset();
@@ -983,7 +995,7 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Opens the change status dialog modal for a selected document,
-   * filtering available states based on current document status.
+   * filtering available states strictly by current document status and active user roles.
    *
    * @param doc - The document whose status is to be modified.
    */
@@ -991,7 +1003,7 @@ export class DocumentListComponent implements OnInit {
     // Ensure PDF viewer modal is not concurrently visible
     this.isPdfViewerVisible = false;
     this.documentToChange = doc;
-    this.availableStates = this.allowedTransitions[doc.status] ?? [];
+    this.availableStates = this.getAvailableTransitions(doc);
     this.selectedNewStatus = this.availableStates.length > 0 ? this.availableStates[0].value : null;
     this.isStatusModalVisible = true;
     this.cdr.markForCheck();
@@ -1009,7 +1021,7 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Saves the newly selected status via DocumentService.
-   * Shows a success toast, refreshes the document repository, and closes the modal.
+   * Discontinuation ('DISCONTINUED') requires explicit irreversible confirmation first.
    */
   async saveStatus(): Promise<void> {
     if (!this.documentToChange || !this.selectedNewStatus || this.isUpdatingStatus) {
@@ -1019,16 +1031,64 @@ export class DocumentListComponent implements OnInit {
     const targetDocumentId = this.documentToChange.id;
     const targetStatus = this.selectedNewStatus;
 
+    if (targetStatus === 'DISCONTINUED') {
+      if (!this.canDiscontinue(this.documentToChange)) {
+        return;
+      }
+
+      this.confirmationService.confirm({
+        header: 'Confirmar Baja de Documento',
+        message:
+          '¿Está seguro de dar de baja este documento? Esta acción es irreversible y el documento dejará de estar vigente.',
+        icon: 'pi pi-exclamation-triangle',
+        acceptLabel: 'Sí, dar de baja',
+        rejectLabel: 'Cancelar',
+        rejectButtonProps: {
+          severity: 'secondary',
+          text: true,
+        },
+        acceptButtonProps: {
+          severity: 'danger',
+        },
+        rejectButtonStyleClass: 'btn-confirm-cancel',
+        acceptButtonStyleClass: 'btn-confirm-accept',
+        accept: async () => {
+          await this.executeStatusUpdate(targetDocumentId, targetStatus);
+        },
+      });
+      return;
+    }
+
+    await this.executeStatusUpdate(targetDocumentId, targetStatus);
+  }
+
+  /**
+   * Executes the status update in Supabase, shows feedback toast, closes the modal,
+   * reloads the repository, and kicks off Drive sync polling when approving.
+   */
+  private async executeStatusUpdate(
+    targetDocumentId: number | string,
+    targetStatus: DocumentStatus,
+  ): Promise<void> {
     this.isUpdatingStatus = true;
     try {
       await this.documentService.updateDocumentStatus(targetDocumentId, targetStatus);
 
-      this.messageService.add({
-        severity: 'success',
-        summary: 'Éxito',
-        detail: 'Estado actualizado',
-        life: 4000,
-      });
+      this.messageService.add(
+        targetStatus === 'DISCONTINUED'
+          ? {
+              severity: 'success',
+              summary: 'Documento dado de baja',
+              detail: 'El documento fue dado de baja correctamente.',
+              life: 4000,
+            }
+          : {
+              severity: 'success',
+              summary: 'Éxito',
+              detail: 'Estado actualizado',
+              life: 4000,
+            },
+      );
 
       this.closeStatusModal();
       await this.documentService.loadDocuments();
@@ -1145,9 +1205,20 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
+   * Determines whether the given document can be edited by an active ADMIN.
+   * Discontinued documents are terminal and cannot be modified.
+   */
+  canEdit(doc: Document, role?: string | readonly string[]): boolean {
+    if (doc.status === 'DISCONTINUED') {
+      return false;
+    }
+    return this.hasAnyActiveRole(['ADMIN'], role);
+  }
+
+  /**
    * Determines whether the given document can be deleted.
    * Business rule: only 'DRAFT' and 'REVIEWED' documents can be deleted,
-   * and at least one role other than 'VIEWER' must be present.
+   * and at least one role other than 'READER' must be present.
    */
   canDelete(doc: Document, role?: string | readonly string[]): boolean {
     if (doc.status !== 'DRAFT' && doc.status !== 'REVIEWED') {
@@ -1157,33 +1228,62 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
+   * Resolves the allowed target status options for a document based on its current status
+   * and the union of active user roles, matching Supabase RLS and DB transition rules:
+   *  - 'ADMIN': All allowed transitions for 'DRAFT', 'REVIEWED', and 'APPROVED'.
+   *  - 'EDITOR': Cannot change document lifecycle status (DRAFT metadata edits only).
+   *  - 'REVIEWER': Can transition 'DRAFT' -> 'REVIEWED' and 'REVIEWED' -> 'DRAFT'.
+   *  - 'APPROVER': Can transition 'REVIEWED' -> 'APPROVED' / 'DRAFT', and 'APPROVED' -> 'OBSOLETE' / 'DISCONTINUED'.
+   *  - 'READER': Cannot transition any document.
+   *  - 'OBSOLETE' and 'DISCONTINUED' are terminal states with no transitions.
+   */
+  getAvailableTransitions(
+    doc: Document,
+    role?: string | readonly string[],
+  ): { label: string; value: DocumentStatus }[] {
+    const roles = this.resolveRoles(role);
+    if (roles.length === 0 || doc.status === 'OBSOLETE' || doc.status === 'DISCONTINUED') {
+      return [];
+    }
+
+    const baseTransitions = this.allowedTransitions[doc.status] ?? [];
+    if (roles.includes('ADMIN')) {
+      return [...baseTransitions];
+    }
+
+    const allowedTargets = new Set<DocumentStatus>();
+    if (doc.status === 'DRAFT' && roles.includes('REVIEWER')) {
+      allowedTargets.add('REVIEWED');
+    } else if (doc.status === 'REVIEWED') {
+      if (roles.includes('REVIEWER')) {
+        allowedTargets.add('DRAFT');
+      }
+      if (roles.includes('APPROVER')) {
+        allowedTargets.add('APPROVED');
+        allowedTargets.add('DRAFT');
+      }
+    } else if (doc.status === 'APPROVED' && roles.includes('APPROVER')) {
+      allowedTargets.add('OBSOLETE');
+      allowedTargets.add('DISCONTINUED');
+    }
+
+    return baseTransitions.filter((option) => allowedTargets.has(option.value));
+  }
+
+  /**
    * Determines whether the user has permissions to transition a document's status,
-   * evaluating the union of all assigned roles against Supabase RLS:
-   *  - 'ADMIN': Can transition 'DRAFT', 'REVIEWED', 'APPROVED'.
-   *  - 'EDITOR': Can transition 'DRAFT'.
-   *  - 'REVIEWER': Can transition 'DRAFT' or 'REVIEWED'.
-   *  - 'APPROVER': Can transition 'REVIEWED' or 'APPROVED'.
-   *  - 'VIEWER': Cannot transition any document.
-   *  - 'OBSOLETE' documents cannot transition in any role.
+   * evaluating the union of all assigned roles against Supabase RLS.
    */
   canChangeStatus(doc: Document, role?: string | readonly string[]): boolean {
-    const roles = this.resolveRoles(role);
-    if (roles.length === 0 || doc.status === 'OBSOLETE') {
-      return false;
-    }
-    if (roles.includes('ADMIN')) {
-      return true;
-    }
-    if (doc.status === 'DRAFT') {
-      return roles.includes('EDITOR') || roles.includes('REVIEWER');
-    }
-    if (doc.status === 'REVIEWED') {
-      return roles.includes('REVIEWER') || roles.includes('APPROVER');
-    }
-    if (doc.status === 'APPROVED') {
-      return roles.includes('APPROVER');
-    }
-    return false;
+    return this.getAvailableTransitions(doc, role).length > 0;
+  }
+
+  /**
+   * Determines whether the active user can manually discontinue an 'APPROVED' document.
+   * Restricted exclusively to active ADMIN and APPROVER roles.
+   */
+  canDiscontinue(doc: Document, role?: string | readonly string[]): boolean {
+    return doc.status === 'APPROVED' && this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
   }
 
   // Google Drive backup status & retry helpers

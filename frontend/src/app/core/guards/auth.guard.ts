@@ -3,8 +3,10 @@ import { Router, type CanActivateFn } from '@angular/router';
 import { AuthService } from '../services/auth.service';
 
 /**
- * Functional guard that protects routes requiring an active Supabase session.
- * Redirects unauthenticated users to the /login page.
+ * Functional guard that protects routes requiring an active Supabase session
+ * and an active `public.users` record (`is_active === true`).
+ * Redirects unauthenticated users to `/login` and deactivated accounts to
+ * `/login?reason=inactive` after terminating the session.
  *
  * The guard awaits `waitForInitialization()` before evaluating `isAuthenticated()`
  * to prevent the race condition that occurs when the page is reloaded (F5) and
@@ -20,10 +22,15 @@ export const authGuard: CanActivateFn = async () => {
   // Wait for the initial session hydration to complete (no-op when already done).
   await authService.waitForInitialization();
 
-  if (authService.isAuthenticated()) {
-    return true;
+  if (!authService.isAuthenticated()) {
+    return router.createUrlTree(['/login']);
   }
 
-  // No active session — redirect to login, preserving the attempted URL.
-  return router.createUrlTree(['/login']);
+  const profile = await authService.getCurrentUserProfile(true);
+  if (!profile || profile.is_active !== true) {
+    await authService.terminateSession();
+    return router.createUrlTree(['/login'], { queryParams: { reason: 'inactive' } });
+  }
+
+  return true;
 };

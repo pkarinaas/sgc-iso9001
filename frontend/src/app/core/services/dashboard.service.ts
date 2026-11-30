@@ -40,7 +40,14 @@ export class DashboardService {
    * @param userAreas - Process area keys assigned to the user.
    * @returns Array of pending Document records.
    */
-  async getPendingDocuments(userId: string, userAreas: string[]): Promise<Document[]> {
+  async getPendingDocuments(
+    userId: string,
+    userAreas: string[],
+    userRoles?: readonly string[],
+  ): Promise<Document[]> {
+    if (userRoles !== undefined) {
+      return this.documentService.getPendingDocuments(userId, userAreas, userRoles);
+    }
     return this.documentService.getPendingDocuments(userId, userAreas);
   }
 

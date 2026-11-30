@@ -30,7 +30,12 @@ import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
 import { ProcessService } from '../../core/services/process.service';
 import type { Document } from '../../core/models/document.model';
-import { extractRoleNames, type User } from '../../core/models/user.model';
+import {
+  extractRoleNames,
+  hasReaderRole,
+  resolveUserProcesses,
+  type User,
+} from '../../core/models/user.model';
 import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/dashboard.model';
 
 /**
@@ -133,6 +138,25 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     return legacyRole?.toUpperCase() === 'ADMIN';
   }
 
+  /**
+   * Indicates whether the active user holds the 'READER' role and is subject
+   * to mandatory reading acknowledgements for approved documents in their processes.
+   */
+  get isReader(): boolean {
+    const user = this.currentUser();
+    if (user) {
+      return user.is_active !== false && hasReaderRole(user);
+    }
+
+    if (typeof this.authService.hasRole === 'function') {
+      return this.authService.hasRole('READER');
+    }
+
+    const legacyRole =
+      typeof this.authService.userRole === 'function' ? this.authService.userRole()?.toUpperCase() : null;
+    return legacyRole === 'READER';
+  }
+
   // PDF viewer modal state
 
   /** Controls the visibility of the PDF viewer modal. */
@@ -192,11 +216,20 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
         this.processService.getProcesses(true).catch(() => []),
       ]);
       this.currentUser.set(user);
-      if (user?.id && user.assigned_processes?.length) {
-        this.pendingDocuments = await this.documentService.getPendingDocuments(
+      const assignedProcesses = resolveUserProcesses(user);
+      const userRoles = extractRoleNames(user);
+      if (
+        user?.id &&
+        user.is_active !== false &&
+        hasReaderRole(user) &&
+        assignedProcesses.length > 0
+      ) {
+        const fetchedPending = await this.documentService.getPendingDocuments(
           user.id,
-          user.assigned_processes,
+          assignedProcesses,
+          userRoles,
         );
+        this.pendingDocuments = fetchedPending.filter((doc) => doc.status === 'APPROVED');
       } else {
         this.pendingDocuments = [];
       }
@@ -265,8 +298,9 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       options: this.chartOptions ?? undefined,
     });
 
-    // Hide 'Obsoleto' (index 3) by default while keeping it toggleable in the legend
+    // Hide 'Obsoleto' (index 3) and 'Dado de baja' (index 4) by default while keeping both toggleable in the legend
     this.chartInstance.toggleDataVisibility(3);
+    this.chartInstance.toggleDataVisibility(4);
     this.chartInstance.update();
   }
 
@@ -317,19 +351,26 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   /**
    * Transforms the status count dictionary into Chart.js dataset structure
    * enforcing the chronological document lifecycle order:
-   * Borrador (DRAFT) -> Revisado (REVIEWED) -> Aprobado (APPROVED) -> Obsoleto (OBSOLETE).
+   * Borrador (DRAFT) -> Revisado (REVIEWED) -> Aprobado (APPROVED) -> Obsoleto (OBSOLETE) -> Dado de baja (DISCONTINUED).
    *
    * @param documentsByStatus - Object with status keys and document count values.
    */
   setupChartData(documentsByStatus: Record<string, number>): void {
     // Strict chronological document lifecycle order
-    const orderedStatuses = ['DRAFT', 'REVIEWED', 'APPROVED', 'OBSOLETE'] as const;
+    const orderedStatuses = [
+      'DRAFT',
+      'REVIEWED',
+      'APPROVED',
+      'OBSOLETE',
+      'DISCONTINUED',
+    ] as const;
 
     const statusLabels: Record<string, string> = {
       DRAFT: 'Borrador',
       REVIEWED: 'Revisado',
       APPROVED: 'Aprobado',
       OBSOLETE: 'Obsoleto',
+      DISCONTINUED: 'Dado de baja',
     };
 
     const statusColors: Record<string, string> = {
@@ -337,6 +378,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       REVIEWED: '#3b82f6',
       APPROVED: '#10b981',
       OBSOLETE: '#64748b',
+      DISCONTINUED: '#be123c',
     };
 
     const labels = orderedStatuses.map((status) => statusLabels[status]);
@@ -433,7 +475,8 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     }
 
     this.selectedDocument = doc;
-    this.requiresAcknowledgement = requiresAcknowledgement;
+    this.requiresAcknowledgement =
+      requiresAcknowledgement && doc.status === 'APPROVED' && this.isReader;
     this.acknowledgementChecked = false;
     this.isLoadingPdf = true;
     this.loadingPdfId = doc.id;

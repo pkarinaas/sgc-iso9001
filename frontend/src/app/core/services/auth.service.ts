@@ -9,9 +9,13 @@ import {
   type UserRoleRelation,
 } from '../models/user.model';
 
+export type SignInFailureReason = 'INVALID_CREDENTIALS' | 'INACTIVE_ACCOUNT';
+
 export interface SignInResult {
   session: Session | null;
   error: AuthError | null;
+  inactiveAccount?: boolean;
+  reason?: SignInFailureReason;
 }
 
 /**
@@ -107,26 +111,59 @@ export class AuthService {
     }
   }
 
+  private clearLocalAuthState(): void {
+    this._session.set(null);
+    this._userRoles.set([]);
+    this._currentUser.set(null);
+  }
+
   /**
-   * Authenticates the user with email and password via Supabase.
-   * Supabase internally records each attempt in auth.audit_log_entries,
-   * satisfying ISO 9001 access-audit requirements without a custom backend.
+   * Terminates the active Supabase Auth session and clears all local auth/user signals
+   * without triggering router navigation. Used when rejecting deactivated accounts.
+   */
+  async terminateSession(): Promise<void> {
+    try {
+      await supabase.auth.signOut();
+    } finally {
+      this.clearLocalAuthState();
+    }
+  }
+
+  /**
+   * Authenticates the user with email and password via Supabase and verifies
+   * that the corresponding `public.users` record is active (`is_active === true`).
+   * Deactivated accounts are immediately signed out so they cannot access the app.
    *
    * @param email    - The user's email address.
    * @param password - The user's plaintext password.
-   * @returns        - An object containing the resulting session or an error.
+   * @returns        - An object containing the active session, auth error, or inactive flag.
    */
   async signIn(email: string, password: string): Promise<SignInResult> {
     const { data, error } = await supabase.auth.signInWithPassword({
       email,
       password,
     });
-    // Reset cached profile/roles and update the session signal immediately so the rest
-    // of the app reflects the newly authenticated state before the caller continues.
-    this._userRoles.set([]);
-    this._currentUser.set(null);
+
+    this.clearLocalAuthState();
+
+    if (error || !data.session) {
+      return { session: null, error, reason: 'INVALID_CREDENTIALS' };
+    }
+
     this._session.set(data.session);
-    return { session: data.session, error };
+
+    const profile = await this.getCurrentUserProfile(true);
+    if (!profile || profile.is_active !== true) {
+      await this.terminateSession();
+      return {
+        session: null,
+        error: null,
+        inactiveAccount: true,
+        reason: 'INACTIVE_ACCOUNT',
+      };
+    }
+
+    return { session: data.session, error: null };
   }
 
   /**
@@ -215,7 +252,7 @@ export class AuthService {
   /**
    * Retrieves the current user's highest-priority role name for backward compatibility.
    *
-   * @returns The primary role name ('ADMIN', 'APPROVER', 'REVIEWER', 'EDITOR', 'VIEWER') or null.
+   * @returns The primary role name ('ADMIN', 'APPROVER', 'REVIEWER', 'EDITOR', 'READER') or null.
    */
   async getUserRole(): Promise<string | null> {
     const roles = await this.getUserRoles();
@@ -225,12 +262,13 @@ export class AuthService {
   /**
    * Retrieves the current user's profile from `public.users` and assigned roles from
    * `public.user_roles` using separate queries to avoid PostgREST embed ambiguity,
-   * caching the result in `_currentUser` and `_userRoles`.
+   * caching the result in `_currentUser` and `_userRoles` when the account is active.
    *
-   * @returns The User object or null if unauthenticated or not found.
+   * @param forceRefresh - When `true`, bypasses the cached `_currentUser` signal.
+   * @returns The User object (including `is_active: false` when inactive) or null if not found.
    */
-  async getCurrentUserProfile(): Promise<User | null> {
-    if (this._currentUser()) {
+  async getCurrentUserProfile(forceRefresh = false): Promise<User | null> {
+    if (!forceRefresh && this._currentUser()) {
       return this._currentUser();
     }
     await this.waitForInitialization();
@@ -258,6 +296,17 @@ export class AuthService {
       }
 
       const rawUser = userResult.data as unknown as User;
+      if (rawUser.is_active !== true) {
+        this._currentUser.set(null);
+        this._userRoles.set([]);
+        return {
+          ...rawUser,
+          roles: null,
+          user_roles: [],
+          roleNames: [],
+        };
+      }
+
       let legacyRole: Role | null = null;
       let roleNames = extractRoleNames({ user_roles: userRoles });
 
@@ -285,10 +334,7 @@ export class AuthService {
 
   /** Signs the current user out and navigates to the login page. */
   async signOut(): Promise<void> {
-    await supabase.auth.signOut();
-    this._session.set(null);
-    this._userRoles.set([]);
-    this._currentUser.set(null);
+    await this.terminateSession();
     await this.router.navigate(['/login']);
   }
 }

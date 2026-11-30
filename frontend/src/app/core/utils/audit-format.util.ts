@@ -18,6 +18,7 @@ export const AUDIT_ACTION_OPTIONS: { label: string; value: AuditActionType | nul
   { label: 'Edición', value: 'DOCUMENT_UPDATED' },
   { label: 'Cambio de estado', value: 'STATUS_CHANGED' },
   { label: 'Aprobación', value: 'DOCUMENT_APPROVED' },
+  { label: 'Documento dado de baja', value: 'DOCUMENT_DISCONTINUED' },
   { label: 'Eliminación', value: 'DOCUMENT_DELETED' },
   { label: 'Acuse de lectura', value: 'READ_ACKNOWLEDGED' },
   { label: 'Respaldo Drive', value: 'DRIVE_SYNC_SUCCESS' },
@@ -38,6 +39,8 @@ export function getAuditActionPresentation(action: string): AuditActionPresentat
       return { label: 'Edición', icon: 'pi pi-pencil', variant: 'amber' };
     case 'DOCUMENT_APPROVED':
       return { label: 'Aprobación', icon: 'pi pi-check-circle', variant: 'green' };
+    case 'DOCUMENT_DISCONTINUED':
+      return { label: 'Documento dado de baja', icon: 'pi pi-ban', variant: 'rose' };
     case 'STATUS_CHANGED':
       return { label: 'Cambio de estado', icon: 'pi pi-sync', variant: 'amber' };
     case 'DOCUMENT_DELETED':
@@ -65,6 +68,7 @@ export function translateAuditStatus(status: string | null | undefined): string 
     REVIEWED: 'Revisado',
     APPROVED: 'Aprobado',
     OBSOLETE: 'Obsoleto',
+    DISCONTINUED: 'Dado de baja',
   };
   return labels[status.toUpperCase()] ?? status;
 }
@@ -120,6 +124,7 @@ export function formatAuditDetail(entry: AuditLogEntry): string {
       return 'Metadatos del documento actualizados';
     }
     case 'DOCUMENT_APPROVED':
+    case 'DOCUMENT_DISCONTINUED':
     case 'STATUS_CHANGED': {
       if (details.old_status && details.new_status) {
         return `Estado: ${translateAuditStatus(details.old_status)} → ${translateAuditStatus(details.new_status)}`;
@@ -127,9 +132,13 @@ export function formatAuditDetail(entry: AuditLogEntry): string {
       if (details.new_status) {
         return `Estado actualizado a ${translateAuditStatus(details.new_status)}`;
       }
-      return entry.action === 'DOCUMENT_APPROVED'
-        ? 'Documento aprobado en el SGC'
-        : 'Cambio de estado registrado';
+      if (entry.action === 'DOCUMENT_APPROVED') {
+        return 'Documento aprobado en el SGC';
+      }
+      if (entry.action === 'DOCUMENT_DISCONTINUED') {
+        return 'Documento dado de baja en el SGC';
+      }
+      return 'Cambio de estado registrado';
     }
     case 'DOCUMENT_DELETED': {
       const oldStatus = details.old_status

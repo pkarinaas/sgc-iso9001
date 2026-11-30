@@ -295,8 +295,8 @@
           <!-- Action buttons -->
           <td class="col-actions">
             <div class="flex flex-row items-center justify-center gap-2 whitespace-nowrap">
-              <!-- Edit (Admin only) -->
-              @if (isAdmin) {
+              <!-- Edit (Admin only, blocked for terminal DISCONTINUED documents) -->
+              @if (canEdit(doc)) {
                 <button
                   [id]="'btn-edit-' + doc.id"
                   type="button"

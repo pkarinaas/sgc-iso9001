@@ -248,13 +248,24 @@
 
 /* OBSOLETE */
 .sgc-badge[data-status='OBSOLETE'] {
-  background-color: #fff1f2;
-  color: #9f1239;
-  border-color: #fecdd3;
+  background-color: #f1f5f9;
+  color: #475569;
+  border-color: #cbd5e1;
 }
 
 .sgc-badge[data-status='OBSOLETE'] .sgc-status__dot {
-  background-color: #fb7185;
+  background-color: #64748b;
+}
+
+/* DISCONTINUED */
+.sgc-badge[data-status='DISCONTINUED'] {
+  background-color: #fee2e2;
+  color: #991b1b;
+  border-color: #fca5a5;
+}
+
+.sgc-badge[data-status='DISCONTINUED'] .sgc-status__dot {
+  background-color: #dc2626;
 }
 
 /* Center-align the backup and actions column headers and cells */

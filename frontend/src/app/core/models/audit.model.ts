@@ -24,7 +24,7 @@ export interface AuditRecord {
   user_name: string;
   /** Email address of the user. */
   user_email?: string | null;
-  /** Role of the user (e.g., 'ADMIN', 'EDITOR', 'VIEWER'). */
+  /** Role of the user (e.g., 'ADMIN', 'EDITOR', 'READER'). */
   user_role: string;
   /** Timestamp when reading acknowledgement was registered. */
   read_at: string;
@@ -39,6 +39,7 @@ export type AuditActionType =
   | 'DOCUMENT_UPDATED'
   | 'STATUS_CHANGED'
   | 'DOCUMENT_APPROVED'
+  | 'DOCUMENT_DISCONTINUED'
   | 'DOCUMENT_DELETED'
   | 'READ_ACKNOWLEDGED'
   | 'DRIVE_SYNC_SUCCESS'

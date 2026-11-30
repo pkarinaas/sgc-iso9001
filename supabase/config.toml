@@ -1,0 +1,13 @@
+# Supabase Edge Functions configuration
+
+[functions.send-email-notification]
+verify_jwt = false
+import_map = "./functions/deno.json"
+
+[functions.sync-document-to-drive]
+verify_jwt = false
+import_map = "./functions/deno.json"
+
+[functions.send-pending-reminders]
+verify_jwt = false
+import_map = "./functions/send-pending-reminders/deno.json"

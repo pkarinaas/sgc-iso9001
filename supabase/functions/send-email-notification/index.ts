@@ -48,6 +48,18 @@ interface ResendEmailPayload {
 // Helpers
 
 /**
+ * Escapes HTML special characters to safely embed notification text in the email template.
+ */
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+/**
  * Maps a notification type code to a human-readable Spanish email subject line.
  */
 function buildEmailSubject(notificationType: string): string {
@@ -55,8 +67,14 @@ function buildEmailSubject(notificationType: string): string {
     REVIEW_REQUIRED: "Acción requerida: Documento pendiente de revisión",
     APPROVAL_REQUIRED:
       "Acción requerida: Documento revisado pendiente de aprobación",
-    DOCUMENT_APPROVED: "Nuevo documento aprobado disponible en el SGC",
+    DOCUMENT_APPROVED: "Nuevo documento aprobado pendiente de lectura en el SGC",
     READ_RECEIPT_REQUIRED: "Acción requerida: Confirmar lectura de documento",
+    REVIEW_REMINDER:
+      "Recordatorio: Documento pendiente de revisión hace más de 3 días",
+    APPROVAL_REMINDER:
+      "Recordatorio: Documento revisado pendiente de aprobación hace más de 3 días",
+    READ_REMINDER:
+      "Recordatorio: Documento aprobado pendiente de lectura hace más de 3 días",
   };
   return (
     subjects[notificationType] ??
@@ -70,6 +88,8 @@ function buildEmailSubject(notificationType: string): string {
  */
 function buildEmailHtml(message: string, notificationType: string): string {
   const appUrl = Deno.env.get("APP_URL") ?? "https://your-sgc-app.com";
+  const safeMessage = escapeHtml(message);
+  const safeType = escapeHtml(notificationType);
 
   return `
 <!DOCTYPE html>
@@ -94,9 +114,9 @@ function buildEmailHtml(message: string, notificationType: string): string {
     <tr>
       <td style="padding:32px;">
         <p style="color:#374151;font-size:15px;line-height:1.6;margin:0 0 24px;">
-          ${message}
+          ${safeMessage}
         </p>
-        <a href="${appUrl}"
+        <a href="${escapeHtml(appUrl)}"
            style="display:inline-block;background:#881337;color:#ffffff;text-decoration:none;padding:12px 24px;border-radius:6px;font-size:14px;font-weight:600;">
           Ir al SGC
         </a>
@@ -106,7 +126,7 @@ function buildEmailHtml(message: string, notificationType: string): string {
     <tr>
       <td style="background:#f1f5f9;padding:16px 32px;">
         <p style="color:#94a3b8;font-size:12px;margin:0;">
-          Este mensaje fue generado automáticamente. Tipo: <code>${notificationType}</code>.
+          Este mensaje fue generado automáticamente. Tipo: <code>${safeType}</code>.
           Por favor no responda a este correo.
         </p>
       </td>
@@ -186,17 +206,27 @@ serve(async (req: Request): Promise<Response> => {
     auth: { persistSession: false },
   });
 
-  // --- 3. Resolve recipient email from public.users ---
+  // --- 3. Resolve recipient email from public.users (active users only) ---
   let recipientEmail: string;
   try {
     const { data: userData, error: userError } = await adminClient
       .from("users")
-      .select("email, full_name")
+      .select("email, full_name, is_active")
       .eq("id", record.user_id)
       .single();
 
     if (userError || !userData?.email) {
       throw new Error(userError?.message ?? "User not found");
+    }
+
+    if (userData.is_active !== true) {
+      console.log(
+        `[send-email-notification] Skipping email for inactive user_id=${record.user_id}`,
+      );
+      return new Response(
+        JSON.stringify({ skipped: true, reason: "Recipient is inactive" }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
     }
 
     recipientEmail = userData.email;
@@ -213,6 +243,32 @@ serve(async (req: Request): Promise<Response> => {
       JSON.stringify({ error: "Could not resolve recipient — email not sent" }),
       { status: 200, headers: { "Content-Type": "application/json" } },
     );
+  }
+
+  // --- 3b. Guard against terminal document states (OBSOLETE / DISCONTINUED) ---
+  if (record.document_id !== null && record.document_id !== undefined) {
+    try {
+      const { data: docData } = await adminClient
+        .from("documents")
+        .select("status")
+        .eq("id", record.document_id)
+        .single();
+
+      if (docData?.status === "OBSOLETE" || docData?.status === "DISCONTINUED") {
+        console.log(
+          `[send-email-notification] Skipping email for terminal document_id=${record.document_id} (status=${docData.status})`,
+        );
+        return new Response(
+          JSON.stringify({ skipped: true, reason: "Document is in a terminal state" }),
+          { status: 200, headers: { "Content-Type": "application/json" } },
+        );
+      }
+    } catch (docErr) {
+      console.error(
+        "[send-email-notification] Warning checking document status:",
+        docErr,
+      );
+    }
   }
 
   // --- 4. Build email payload ---
@@ -238,14 +294,35 @@ serve(async (req: Request): Promise<Response> => {
 
   // --- 5. Send email via Resend API ---
   try {
+    const resendHeaders: Record<string, string> = {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${resendApiKey}`,
+    };
+    if (record.id && record.id.trim().length > 0) {
+      resendHeaders["Idempotency-Key"] = `notification-${record.id.trim()}`;
+    }
+
     const resendResponse = await fetch("https://api.resend.com/emails", {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        Authorization: `Bearer ${resendApiKey}`,
-      },
+      headers: resendHeaders,
       body: JSON.stringify(emailPayload),
     });
+
+    if (resendResponse.status === 409) {
+      console.log(
+        `[send-email-notification] Email already dispatched for notification_id=${record.id} (Resend 409 idempotency match).`,
+      );
+      return new Response(
+        JSON.stringify({
+          success: true,
+          skipped: true,
+          reason: "Email already dispatched via idempotency key",
+          notification_id: record.id,
+          recipient: recipientEmail,
+        }),
+        { status: 200, headers: { "Content-Type": "application/json" } },
+      );
+    }
 
     const resendBody = await resendResponse.json();
 

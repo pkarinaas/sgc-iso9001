@@ -4,7 +4,7 @@
  */
 
 /** Allowed lifecycle states for a controlled document. */
-export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE';
+export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE' | 'DISCONTINUED';
 
 /** Allowed Google Drive synchronization states for an approved document. */
 export type DriveSyncStatus = 'PENDING' | 'SYNCED' | 'ERROR';

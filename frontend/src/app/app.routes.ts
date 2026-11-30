@@ -17,6 +17,7 @@ export const routes: Routes = [
     path: '',
     component: AppLayoutComponent,
     canActivate: [authGuard],
+    canActivateChild: [authGuard],
     children: [
       {
         path: 'dashboard',
@@ -41,6 +42,8 @@ export const routes: Routes = [
       },
       {
         path: 'reportes',
+        canActivate: [authGuard, roleGuard],
+        data: { roles: ['ADMIN'] },
         component: AuditReportsComponent,
       },
       {

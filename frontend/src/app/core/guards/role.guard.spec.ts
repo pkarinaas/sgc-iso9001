@@ -79,7 +79,7 @@ describe('roleGuard', () => {
 
   it('should allow activation for multi-role users when any assigned role is permitted', async () => {
     TestBed.overrideProvider(AuthService, {
-      useValue: createAuthServiceMock(mockSession, buildProfile(true, ['VIEWER', 'ADMIN'])),
+      useValue: createAuthServiceMock(mockSession, buildProfile(true, ['READER', 'ADMIN'])),
     });
     expect(await runGuard()).toBe(true);
 
@@ -130,5 +130,43 @@ describe('roleGuard', () => {
     expect(result).toBeInstanceOf(UrlTree);
     const router = TestBed.inject(Router);
     expect((result as UrlTree).toString()).toBe(router.createUrlTree(['/login']).toString());
+  });
+
+  describe('Reportes route protection', () => {
+    it('should block EDITOR, REVIEWER, APPROVER, and READER from ADMIN-only routes and allow ADMIN', async () => {
+      const blockedRoles = ['EDITOR', 'REVIEWER', 'APPROVER', 'READER'] as const;
+
+      for (const role of blockedRoles) {
+        TestBed.resetTestingModule();
+        TestBed.configureTestingModule({
+          providers: [
+            provideRouter([]),
+            {
+              provide: AuthService,
+              useValue: createAuthServiceMock(mockSession, buildProfile(true, [role])),
+            },
+          ],
+        });
+
+        const result = await runGuard({ roles: ['ADMIN'] });
+        expect(result).toBeInstanceOf(UrlTree);
+        const router = TestBed.inject(Router);
+        expect((result as UrlTree).toString()).toBe(
+          router.createUrlTree(['/dashboard']).toString(),
+        );
+      }
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([]),
+          {
+            provide: AuthService,
+            useValue: createAuthServiceMock(mockSession, buildProfile(true, ['ADMIN'])),
+          },
+        ],
+      });
+      expect(await runGuard({ roles: ['ADMIN'] })).toBe(true);
+    });
   });
 });

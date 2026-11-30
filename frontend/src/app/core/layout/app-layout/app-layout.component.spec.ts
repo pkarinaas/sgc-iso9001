@@ -232,55 +232,75 @@ describe('AppLayoutComponent', () => {
     expect(aside.classList.contains('sidebar--hidden')).toBe(false);
   });
 
-  describe('Role-based navigation visibility (Admin only for Usuarios and Procesos)', () => {
-    it('should display the "Usuarios" and "Procesos" menu links when the user has the ADMIN role', () => {
+  describe('Role-based navigation visibility (Admin only for Reportes, Usuarios and Procesos)', () => {
+    it('should display "Reportes", "Usuarios" and "Procesos" in exact order when the user has the ADMIN role', () => {
       expect(component.isAdmin).toBe(true);
       const compiled = fixture.nativeElement as HTMLElement;
+      const links = Array.from(compiled.querySelectorAll('aside nav a'));
+      expect(links.map((l) => l.getAttribute('routerLink'))).toEqual([
+        '/dashboard',
+        '/documents',
+        '/reportes',
+        '/users',
+        '/processes',
+      ]);
+
+      const reportsLink = compiled.querySelector('aside nav a[routerLink="/reportes"]');
       const userLink = compiled.querySelector('aside nav a[routerLink="/users"]');
       const processLink = compiled.querySelector('aside nav a[routerLink="/processes"]');
+      expect(reportsLink).toBeTruthy();
+      expect(reportsLink?.textContent).toContain('Reportes');
       expect(userLink).toBeTruthy();
       expect(userLink?.textContent).toContain('Usuarios');
       expect(processLink).toBeTruthy();
       expect(processLink?.textContent).toContain('Procesos');
     });
 
-    it('should hide "Usuarios" and "Procesos" menu links when the user is not an Admin (e.g. VIEWER)', async () => {
-      authServiceMock.userRoles.set(['VIEWER']);
-      authServiceMock.userRole.set('VIEWER');
-      authServiceMock.currentUser.set({
-        id: 'usr-999',
-        full_name: 'Lector Estándar',
-        email: 'lector@empresa.com',
-        role_id: 5,
-        roles: { id: 5, name: 'VIEWER', description: 'Lector', created_at: '' },
-        roleNames: ['VIEWER'],
-      });
-      component.userRoles.set(['VIEWER']);
-      fixture.detectChanges();
+    it('should hide "Reportes", "Usuarios" and "Procesos" for non-ADMIN roles (EDITOR, REVIEWER, APPROVER, READER)', () => {
+      const nonAdminRoles = ['EDITOR', 'REVIEWER', 'APPROVER', 'READER'] as const;
 
-      expect(component.isAdmin).toBe(false);
+      for (const role of nonAdminRoles) {
+        authServiceMock.userRoles.set([role]);
+        authServiceMock.userRole.set(role);
+        authServiceMock.currentUser.set({
+          id: 'usr-999',
+          full_name: `Usuario ${role}`,
+          email: `${role.toLowerCase()}@empresa.com`,
+          role_id: 5,
+          roles: { id: 5, name: role, description: role, created_at: '' },
+          roleNames: [role],
+        });
+        component.userRoles.set([role]);
+        fixture.detectChanges();
 
-      const compiled = fixture.nativeElement as HTMLElement;
-      expect(compiled.querySelector('aside nav a[routerLink="/users"]')).toBeNull();
-      expect(compiled.querySelector('aside nav a[routerLink="/processes"]')).toBeNull();
+        expect(component.isAdmin).toBe(false);
 
-      const links = compiled.querySelectorAll('aside nav a');
-      expect(links.length).toBe(3);
-      expect(Array.from(links).some((l) => l.getAttribute('routerLink') === '/dashboard')).toBe(true);
-      expect(Array.from(links).some((l) => l.getAttribute('routerLink') === '/documents')).toBe(true);
-      expect(Array.from(links).some((l) => l.getAttribute('routerLink') === '/reportes')).toBe(true);
+        const compiled = fixture.nativeElement as HTMLElement;
+        expect(compiled.querySelector('aside nav a[routerLink="/reportes"]')).toBeNull();
+        expect(compiled.querySelector('aside nav a[routerLink="/users"]')).toBeNull();
+        expect(compiled.querySelector('aside nav a[routerLink="/processes"]')).toBeNull();
+
+        const links = Array.from(compiled.querySelectorAll('aside nav a'));
+        expect(links.length).toBe(2);
+        expect(links.map((l) => l.getAttribute('routerLink'))).toEqual([
+          '/dashboard',
+          '/documents',
+        ]);
+      }
     });
 
-    it('should show "Usuarios" and "Procesos" for multi-role user containing ADMIN and hide them for non-ADMIN multi-role user', () => {
+    it('should show "Reportes", "Usuarios" and "Procesos" for multi-role user containing ADMIN and hide them for non-ADMIN multi-role user', () => {
       component.userRoles.set(['REVIEWER', 'ADMIN']);
       fixture.detectChanges();
       expect(component.isAdmin).toBe(true);
+      expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/reportes"]')).toBeTruthy();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/users"]')).toBeTruthy();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/processes"]')).toBeTruthy();
 
       component.userRoles.set(['REVIEWER', 'APPROVER']);
       fixture.detectChanges();
       expect(component.isAdmin).toBe(false);
+      expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/reportes"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/users"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/processes"]')).toBeNull();
     });

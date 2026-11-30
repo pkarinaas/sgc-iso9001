@@ -52,7 +52,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
   /**
    * Indicates whether the currently authenticated user holds the Administrator role.
-   * Restricts sensitive navigation elements such as the "Usuarios" view.
+   * Restricts sensitive navigation elements such as the "Reportes", "Usuarios", and "Procesos" views.
    */
   get isAdmin(): boolean {
     if (this.userRoles().length > 0) {
@@ -82,7 +82,10 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
    * Retrieves the current user's roles from AuthService.
    */
   async loadUserRole(): Promise<void> {
-    if (typeof this.authService.userRoles === 'function' && this.authService.userRoles().length > 0) {
+    if (
+      typeof this.authService.userRoles === 'function' &&
+      this.authService.userRoles().length > 0
+    ) {
       this.userRoles.set(this.authService.userRoles());
       return;
     }

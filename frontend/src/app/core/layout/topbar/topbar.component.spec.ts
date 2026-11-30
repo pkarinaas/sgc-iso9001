@@ -129,7 +129,7 @@ describe('TopbarComponent', () => {
       expect(component.getRoleLabel('APPROVER')).toBe('Aprobador');
       expect(component.getRoleLabel('REVIEWER')).toBe('Revisor');
       expect(component.getRoleLabel('EDITOR')).toBe('Editor');
-      expect(component.getRoleLabel('VIEWER')).toBe('Lector');
+      expect(component.getRoleLabel('READER')).toBe('Lector');
       expect(component.getRoleLabel(null)).toBe('Usuario');
       expect(component.getRoleLabel(undefined)).toBe('Usuario');
       expect(component.getRoleLabel('CUSTOM')).toBe('CUSTOM');

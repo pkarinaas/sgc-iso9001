@@ -209,17 +209,31 @@ export class DocumentService {
    * @param userAreas - Array of process areas assigned to the user.
    * @returns Array of pending unacknowledged Document objects.
    */
-  async getPendingDocuments(userId: string, userAreas: string[]): Promise<Document[]> {
-    if (!userId || !userAreas || userAreas.length === 0) {
+  async getPendingDocuments(
+    userId: string,
+    userAreas: string[],
+    userRoles?: readonly string[],
+  ): Promise<Document[]> {
+    const normalizedAreas = Array.from(
+      new Set(userAreas.map((area) => area.trim()).filter((area) => area.length > 0)),
+    );
+    if (!userId || normalizedAreas.length === 0) {
       return [];
     }
 
-    // Query approved documents in user's assigned process areas
+    if (userRoles !== undefined) {
+      const isReader = userRoles.some((role) => role.trim().toUpperCase() === 'READER');
+      if (!isReader) {
+        return [];
+      }
+    }
+
+    // Query approved documents in user's assigned processes
     const { data: approvedDocs, error: docError } = await supabase
       .from('documents')
       .select('*')
       .eq('status', 'APPROVED')
-      .in('process_area', userAreas)
+      .in('process_area', normalizedAreas)
       .order('updated_at', { ascending: false });
 
     if (docError || !approvedDocs || approvedDocs.length === 0) {
@@ -241,7 +255,9 @@ export class DocumentService {
       (acks ?? []).map((ack: { document_id: number | string }) => String(ack.document_id)),
     );
 
-    return (approvedDocs as Document[]).filter((doc) => !ackDocIds.has(String(doc.id)));
+    return (approvedDocs as Document[]).filter(
+      (doc) => doc.status === 'APPROVED' && !ackDocIds.has(String(doc.id)),
+    );
   }
 
   /**
@@ -605,6 +621,12 @@ export class DocumentService {
    */
   private translateDatabaseError(message: string): string {
     const lower = message.toLowerCase();
+    if (lower.includes('terminal state') || lower.includes('discontinued')) {
+      return 'No se puede modificar el estado de un documento obsoleto o dado de baja.';
+    }
+    if (lower.includes('permission denied')) {
+      return 'No tienes permisos para realizar esta acción.';
+    }
     if (lower.includes('row-level security') || lower.includes('policy')) {
       return 'No tienes permisos para realizar esta operación en la base de datos.';
     }
