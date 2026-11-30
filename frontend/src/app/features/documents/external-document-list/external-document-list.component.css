@@ -15,24 +15,6 @@
   gap: 0.25rem;
 }
 
-.external-doc-back-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  width: fit-content;
-  margin-bottom: 0.35rem;
-  font-size: 0.875rem;
-  font-weight: 500;
-  color: #881337;
-  text-decoration: none;
-  transition: color 0.15s ease;
-}
-
-.external-doc-back-link:hover {
-  color: #9f1239;
-  text-decoration: underline;
-}
-
 .external-doc-header__title {
   margin: 0 0 0.25rem 0;
   font-size: 1.65rem;

@@ -219,7 +219,43 @@ describe('DocumentListComponent', () => {
     ) as HTMLAnchorElement | null;
     expect(backLink).toBeTruthy();
     expect(backLink?.getAttribute('routerLink')).toBe('/documents');
+    expect(backLink?.classList.contains('sgc-back-link')).toBe(true);
     expect(backLink?.textContent).toContain('Volver al Repositorio');
+  });
+
+  it('should allow READER to view all APPROVED documents across processes and filter by process', () => {
+    mockDocumentService.documents.set([
+      {
+        ...mockDocuments[0],
+        id: 'doc-approved-qc',
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+      },
+      {
+        ...mockDocuments[1],
+        id: 'doc-approved-hm',
+        status: 'APPROVED',
+        process_area: 'hematologia',
+      },
+    ]);
+    component.currentUserRole = 'READER';
+    component.selectedProcess = null;
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual([
+      'doc-approved-qc',
+      'doc-approved-hm',
+    ]);
+    expect(component.processFilterOptions().map((option) => option.code)).toEqual([
+      null,
+      'quimica_clinica',
+      'hematologia',
+    ]);
+
+    component.selectedProcess = 'hematologia';
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-approved-hm']);
   });
 
   // Component lifecycle
