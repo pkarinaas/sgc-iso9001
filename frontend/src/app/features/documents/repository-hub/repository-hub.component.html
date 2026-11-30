@@ -1,0 +1,32 @@
+<section class="repository-hub-page">
+  <header class="repository-hub-header">
+    <h1 class="repository-hub-header__title">Repositorio Documental</h1>
+    <p class="repository-hub-header__subtitle">
+      Seleccione la sección documental que desea consultar o gestionar
+    </p>
+  </header>
+
+  <div class="repository-hub-grid" role="list" aria-label="Secciones del repositorio documental">
+    @for (section of sections; track section.id) {
+      <a
+        [id]="section.id"
+        [routerLink]="section.route"
+        class="repository-card"
+        role="listitem"
+      >
+        <div class="repository-card__top">
+          <div class="repository-card__icon" aria-hidden="true">
+            <i [class]="section.icon"></i>
+          </div>
+          <h2 class="repository-card__title">{{ section.title }}</h2>
+          <p class="repository-card__description">{{ section.description }}</p>
+        </div>
+
+        <span class="repository-card__cta">
+          <span>{{ section.ctaLabel }}</span>
+          <i class="pi pi-arrow-right repository-card__cta-icon" aria-hidden="true"></i>
+        </span>
+      </a>
+    }
+  </div>
+</section>

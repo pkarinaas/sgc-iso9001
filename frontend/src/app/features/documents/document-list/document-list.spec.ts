@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { FilterService, MessageService, ConfirmationService, type Confirmation } from 'primeng/api';
 import type { Table } from 'primeng/table';
@@ -186,6 +187,7 @@ describe('DocumentListComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DocumentListComponent],
       providers: [
+        provideRouter([]),
         provideNoopAnimations(),
         FilterService,
         ConfirmationService,
@@ -209,6 +211,15 @@ describe('DocumentListComponent', () => {
     fixture = TestBed.createComponent(DocumentListComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('should render the Volver al Repositorio back-link pointing to /documents', () => {
+    const backLink = fixture.nativeElement.querySelector(
+      '#link-back-to-repository',
+    ) as HTMLAnchorElement | null;
+    expect(backLink).toBeTruthy();
+    expect(backLink?.getAttribute('routerLink')).toBe('/documents');
+    expect(backLink?.textContent).toContain('Volver al Repositorio');
   });
 
   // Component lifecycle

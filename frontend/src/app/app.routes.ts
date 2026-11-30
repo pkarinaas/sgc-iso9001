@@ -38,7 +38,26 @@ export const routes: Routes = [
       },
       {
         path: 'documents',
-        component: DocumentListComponent,
+        children: [
+          {
+            path: '',
+            loadComponent: () =>
+              import('./features/documents/repository-hub/repository-hub.component').then(
+                (m) => m.RepositoryHubComponent,
+              ),
+          },
+          {
+            path: 'internal',
+            component: DocumentListComponent,
+          },
+          {
+            path: 'external',
+            loadComponent: () =>
+              import(
+                './features/documents/external-document-list/external-document-list.component'
+              ).then((m) => m.ExternalDocumentListComponent),
+          },
+        ],
       },
       {
         path: 'reportes',
