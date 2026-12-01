@@ -2,6 +2,7 @@ import {
   AfterViewInit,
   ChangeDetectorRef,
   Component,
+  computed,
   ElementRef,
   EventEmitter,
   HostListener,
@@ -25,6 +26,7 @@ import { MessageService } from 'primeng/api';
 import { ProgressBar } from 'primeng/progressbar';
 import { Chart, type ChartData, type ChartOptions } from 'chart.js/auto';
 import { PdfViewerComponent } from '../../shared/components/pdf-viewer/pdf-viewer.component';
+import { DashboardDateFilterComponent } from './dashboard-date-filter/dashboard-date-filter.component';
 import { AuthService } from '../../core/services/auth.service';
 import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
@@ -36,7 +38,11 @@ import {
   resolveUserProcesses,
   type User,
 } from '../../core/models/user.model';
-import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/dashboard.model';
+import type {
+  DashboardDateRange,
+  DashboardMetrics,
+  PendingDocumentDetail,
+} from '../../core/models/dashboard.model';
 
 /**
  * DashboardComponent displays pending mandatory reading documents for the
@@ -62,6 +68,7 @@ import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/
     ToastModule,
     ProgressBar,
     PdfViewerComponent,
+    DashboardDateFilterComponent,
   ],
 })
 export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
@@ -86,6 +93,17 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Loading state for admin metrics. */
   readonly isLoadingMetrics = signal<boolean>(false);
+
+  /** Selected dashboard date range filter applied across analytics widgets. */
+  readonly dateRange = signal<DashboardDateRange>({ startDate: null, endDate: null });
+
+  /** Whether a start or end date filter bound is currently active. */
+  readonly hasActiveDateFilter = computed<boolean>(
+    () => this.dateRange().startDate !== null || this.dateRange().endDate !== null,
+  );
+
+  /** Whether the child date filter currently holds an invalid range. */
+  readonly isDateRangeInvalid = signal<boolean>(false);
 
   // Analytics State
 
@@ -549,6 +567,24 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     this.acknowledgementChecked = false;
     this.requiresAcknowledgement = false;
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Updates the reactive dashboard date range state when a valid range is emitted.
+   *
+   * @param range - Validated start and end date boundaries.
+   */
+  onDateRangeChange(range: DashboardDateRange): void {
+    this.dateRange.set(range);
+  }
+
+  /**
+   * Tracks whether the dashboard date filter currently reports an invalid range.
+   *
+   * @param invalid - True when startDate is after endDate.
+   */
+  onDateRangeInvalidChange(invalid: boolean): void {
+    this.isDateRangeInvalid.set(invalid);
   }
 
   // Security event listeners for ISO 9001 compliance

@@ -44,3 +44,23 @@ export interface DashboardMetrics {
   pending_details?: PendingDocumentDetail[];
   total_acknowledgements?: number;
 }
+
+/**
+ * Supported predefined date range presets for filtering Dashboard analytics.
+ */
+export type DashboardDatePreset =
+  | 'ALL'
+  | 'LAST_30_DAYS'
+  | 'LAST_QUARTER'
+  | 'CURRENT_YEAR'
+  | 'CUSTOM';
+
+/**
+ * Selected start and end boundaries for filtering Dashboard analytics.
+ */
+export interface DashboardDateRange {
+  /** Inclusive lower date bound, or null when unbounded. */
+  startDate: Date | null;
+  /** Inclusive upper date bound, or null when unbounded. */
+  endDate: Date | null;
+}

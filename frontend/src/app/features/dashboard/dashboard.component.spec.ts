@@ -1,6 +1,9 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { describe, it, expect, vi, beforeEach, beforeAll } from 'vitest';
+
+import { DashboardDateFilterComponent } from './dashboard-date-filter/dashboard-date-filter.component';
 
 const mockChartToggleDataVisibility = vi.fn();
 const mockChartUpdate = vi.fn();
@@ -742,6 +745,49 @@ describe('DashboardComponent', () => {
       expect(component.totalPending).toBe(0);
       expect(component.adherencePercentage).toBe(0);
       expect(component.pendingDetails).toEqual([]);
+    });
+
+    it('should render the dashboard date filter and sync valid/invalid state without altering metrics calls', async () => {
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('#dashboard-date-filter')).not.toBeNull();
+      expect(component.dateRange()).toEqual({ startDate: null, endDate: null });
+      expect(component.hasActiveDateFilter()).toBe(false);
+      expect(component.isDateRangeInvalid()).toBe(false);
+
+      const initialMetricsCallCount = mockDashboardService.getDashboardMetrics.mock.calls.length;
+
+      // Apply preset via UI button
+      (host.querySelector('#btn-preset-LAST_30_DAYS') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(component.hasActiveDateFilter()).toBe(true);
+      expect(component.dateRange().startDate).not.toBeNull();
+      expect(component.dateRange().endDate).not.toBeNull();
+      expect(component.isDateRangeInvalid()).toBe(false);
+      expect(mockDashboardService.getDashboardMetrics.mock.calls.length).toBe(
+        initialMetricsCallCount,
+      );
+
+      // Simulate invalid custom range in child filter and verify parent preserves last valid range
+      const lastValidRange = component.dateRange();
+      const filterDebug = fixture.debugElement.query(By.directive(DashboardDateFilterComponent));
+      const filterComponent = filterDebug.componentInstance as DashboardDateFilterComponent;
+
+      filterComponent.onEndDateChange(new Date(2025, 0, 5));
+      filterComponent.onStartDateChange(new Date(2025, 0, 20));
+      fixture.detectChanges();
+
+      expect(component.isDateRangeInvalid()).toBe(true);
+      expect(component.dateRange()).not.toEqual({ startDate: new Date(2025, 0, 20), endDate: new Date(2025, 0, 5) });
+      expect(lastValidRange.startDate).not.toBeNull();
+
+      // Clear via UI button
+      (host.querySelector('#btn-clear-date-filter') as HTMLButtonElement).click();
+      fixture.detectChanges();
+
+      expect(component.isDateRangeInvalid()).toBe(false);
+      expect(component.hasActiveDateFilter()).toBe(false);
+      expect(component.dateRange()).toEqual({ startDate: null, endDate: null });
     });
   });
 });
