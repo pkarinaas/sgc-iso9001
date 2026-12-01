@@ -113,6 +113,12 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Native Chart.js instance. */
   private chartInstance: Chart | null = null;
 
+  /** Monotonic sequence counter used to ignore stale async metrics responses. */
+  private metricsRequestId = 0;
+
+  /** Lifecycle guard preventing state mutations or Chart.js updates after destroy. */
+  private isDestroyed = false;
+
   /** Total count of document reading acknowledgements across the system. */
   totalAcknowledgements = 0;
 
@@ -219,6 +225,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.isDestroyed = true;
     this.destroyChart();
   }
 
@@ -253,7 +260,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       }
 
       if (this.isAdmin) {
-        await this.loadMetrics();
+        await this.loadMetrics(this.dateRange());
       }
     } catch (error) {
       console.error('Error loading pending reading documents:', error);
@@ -264,13 +271,22 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * Fetches aggregated metrics from DashboardService and maps them to Chart.js format.
-   * Only relevant for Administrator users.
+   * Fetches aggregated metrics from DashboardService for the given date range and maps them to Chart.js format.
+   * Only relevant for Administrator users; stale responses from superseded requests are ignored.
+   *
+   * @param range - Optional date range filter; defaults to the active dateRange signal.
    */
-  async loadMetrics(): Promise<void> {
+  async loadMetrics(range: DashboardDateRange = this.dateRange()): Promise<void> {
+    const requestId = ++this.metricsRequestId;
+    this.destroyChart();
     this.isLoadingMetrics.set(true);
+
     try {
-      const metrics: DashboardMetrics = await this.dashboardService.getDashboardMetrics();
+      const metrics: DashboardMetrics = await this.dashboardService.getDashboardMetrics(range);
+      if (requestId !== this.metricsRequestId || this.isDestroyed) {
+        return;
+      }
+
       if (metrics) {
         this.totalCompleted =
           metrics.totalCompleted ?? metrics.total_completed ?? metrics.totalAcknowledgements ?? 0;
@@ -281,16 +297,22 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
 
         const byStatus = metrics.documentsByStatus ?? metrics.documents_by_status ?? {};
         this.setupChartData(byStatus);
-
-        this.cdr.detectChanges();
-        this.initOrUpdateChart();
       }
     } catch (error) {
-      console.error('Error loading dashboard metrics:', error);
+      if (requestId === this.metricsRequestId && !this.isDestroyed) {
+        console.error('Error loading dashboard metrics:', error);
+      }
     } finally {
-      this.isLoadingMetrics.set(false);
-      this.cdr.markForCheck();
-      setTimeout(() => this.initOrUpdateChart(), 0);
+      if (requestId === this.metricsRequestId && !this.isDestroyed) {
+        this.isLoadingMetrics.set(false);
+        this.cdr.detectChanges();
+        this.initOrUpdateChart();
+        setTimeout(() => {
+          if (!this.isDestroyed && requestId === this.metricsRequestId && !this.chartInstance) {
+            this.initOrUpdateChart();
+          }
+        }, 0);
+      }
     }
   }
 
@@ -570,12 +592,37 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * Updates the reactive dashboard date range state when a valid range is emitted.
+   * Updates the reactive dashboard date range state when a valid range is emitted
+   * and triggers a synchronized Admin metrics reload when the range actually changes.
    *
    * @param range - Validated start and end date boundaries.
    */
   onDateRangeChange(range: DashboardDateRange): void {
+    if (
+      range.startDate !== null &&
+      range.endDate !== null &&
+      range.startDate.getTime() > range.endDate.getTime()
+    ) {
+      this.isDateRangeInvalid.set(true);
+      return;
+    }
+
+    const current = this.dateRange();
+    const isSameRange =
+      (current.startDate?.getTime() ?? null) === (range.startDate?.getTime() ?? null) &&
+      (current.endDate?.getTime() ?? null) === (range.endDate?.getTime() ?? null);
+
+    if (isSameRange) {
+      this.isDateRangeInvalid.set(false);
+      return;
+    }
+
+    this.isDateRangeInvalid.set(false);
     this.dateRange.set(range);
+
+    if (this.isAdmin) {
+      void this.loadMetrics(range);
+    }
   }
 
   /**

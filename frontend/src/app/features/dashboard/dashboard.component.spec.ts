@@ -789,5 +789,152 @@ describe('DashboardComponent', () => {
       expect(component.hasActiveDateFilter()).toBe(false);
       expect(component.dateRange()).toEqual({ startDate: null, endDate: null });
     });
+
+    it('should reload Admin KPIs, chart data, and traceability on valid preset/reset and ignore invalid or duplicate ranges', async () => {
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      mockDashboardService.getDashboardMetrics.mockClear();
+
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      expect(component.isAdmin).toBe(true);
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(1);
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenLastCalledWith({
+        startDate: null,
+        endDate: null,
+      });
+
+      const filteredMetrics = {
+        ...mockMetrics,
+        documentsByStatus: {
+          DRAFT: 1,
+          REVIEWED: 0,
+          APPROVED: 4,
+          OBSOLETE: 1,
+          DISCONTINUED: 0,
+        },
+        totalCompleted: 6,
+        totalPending: 2,
+        adherencePercentage: 75,
+        pendingDetails: [
+          {
+            documentTitle: 'Control Interno',
+            processArea: 'calidad',
+            pendingUsers: ['Lucía Fernández'],
+            documentId: 'doc-99',
+            code: 'SGC-PR-099',
+          },
+        ],
+      };
+
+      mockDashboardService.getDashboardMetrics.mockResolvedValueOnce(filteredMetrics);
+      mockChartToggleDataVisibility.mockClear();
+
+      const host = fixture.nativeElement as HTMLElement;
+      (host.querySelector('#btn-preset-LAST_30_DAYS') as HTMLButtonElement).click();
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(2);
+      const lastCallRange = mockDashboardService.getDashboardMetrics.mock.calls[1][0];
+      expect(lastCallRange.startDate).toBeInstanceOf(Date);
+      expect(lastCallRange.endDate).toBeInstanceOf(Date);
+      expect(component.totalCompleted).toBe(6);
+      expect(component.totalPending).toBe(2);
+      expect(component.adherencePercentage).toBe(75);
+      expect(component.pendingDetails).toHaveLength(1);
+      expect(component.chartData?.datasets[0].data).toEqual([1, 0, 4, 1, 0]);
+      expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(3);
+      expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(4);
+
+      // Clicking the already-active preset should not trigger a duplicate RPC call
+      (host.querySelector('#btn-preset-LAST_30_DAYS') as HTMLButtonElement).click();
+      await Promise.resolve();
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(2);
+
+      // Invalid custom range (Desde > Hasta) must NOT call getDashboardMetrics (guarded in child & parent)
+      const filterDebug = fixture.debugElement.query(By.directive(DashboardDateFilterComponent));
+      const filterComponent = filterDebug.componentInstance as DashboardDateFilterComponent;
+      filterComponent.onEndDateChange(new Date(2025, 0, 5));
+      filterComponent.onStartDateChange(new Date(2025, 0, 20));
+      component.onDateRangeChange({
+        startDate: new Date(2025, 0, 20),
+        endDate: new Date(2025, 0, 5),
+      });
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.isDateRangeInvalid()).toBe(true);
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(2);
+
+      // Reset via Limpiar button should restore unfiltered metrics
+      mockDashboardService.getDashboardMetrics.mockResolvedValueOnce({ ...mockMetrics });
+      (host.querySelector('#btn-clear-date-filter') as HTMLButtonElement).click();
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.isDateRangeInvalid()).toBe(false);
+      expect(component.hasActiveDateFilter()).toBe(false);
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(3);
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenLastCalledWith({
+        startDate: null,
+        endDate: null,
+      });
+      expect(component.totalCompleted).toBe(14);
+      expect(component.totalPending).toBe(3);
+    });
+
+    it('should ignore stale responses when Admin switches date presets rapidly', async () => {
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      let resolveFirst!: (value: typeof mockMetrics) => void;
+      let resolveSecond!: (value: typeof mockMetrics) => void;
+
+      const firstPromise = new Promise<typeof mockMetrics>((res) => {
+        resolveFirst = res;
+      });
+      const secondPromise = new Promise<typeof mockMetrics>((res) => {
+        resolveSecond = res;
+      });
+
+      mockDashboardService.getDashboardMetrics
+        .mockReturnValueOnce(firstPromise)
+        .mockReturnValueOnce(secondPromise);
+
+      const host = fixture.nativeElement as HTMLElement;
+      (host.querySelector('#btn-preset-LAST_30_DAYS') as HTMLButtonElement).click();
+      (host.querySelector('#btn-preset-CURRENT_YEAR') as HTMLButtonElement).click();
+
+      // Resolve latest request first
+      resolveSecond({
+        ...mockMetrics,
+        totalCompleted: 99,
+        totalPending: 1,
+        adherencePercentage: 99,
+      });
+      await secondPromise;
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.totalCompleted).toBe(99);
+
+      // Now resolve the older request; it must be ignored
+      resolveFirst({
+        ...mockMetrics,
+        totalCompleted: 5,
+        totalPending: 10,
+        adherencePercentage: 33.33,
+      });
+      await firstPromise;
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.totalCompleted).toBe(99);
+      expect(component.totalPending).toBe(1);
+    });
   });
 });

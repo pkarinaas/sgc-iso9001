@@ -80,7 +80,10 @@ describe('DashboardService', () => {
 
       const result = await service.getDashboardMetrics();
 
-      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics');
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: null,
+      });
       expect(result).toEqual(mockMetrics);
       expect(result.documentsByStatus).toBeDefined();
       expect(result.totalCompleted).toBe(42);
@@ -88,6 +91,51 @@ describe('DashboardService', () => {
       expect(result.adherencePercentage).toBe(84.0);
       expect(result.pendingDetails.length).toBe(1);
       expect(result.pendingDetails[0].pendingUsers).toEqual(['Ana Pérez', 'Carlos Gómez']);
+    });
+
+    it('should normalize startDate to 00:00:00.000 and endDate to 23:59:59.999 local day bounds in ISO format', async () => {
+      const rpcSpy = vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
+        data: mockMetrics,
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      const start = new Date(2026, 9, 1, 15, 22, 10, 500);
+      const end = new Date(2026, 9, 31, 8, 5, 0, 0);
+
+      await service.getDashboardMetrics({ startDate: start, endDate: end });
+
+      const expectedStart = new Date(2026, 9, 1, 0, 0, 0, 0).toISOString();
+      const expectedEnd = new Date(2026, 9, 31, 23, 59, 59, 999).toISOString();
+
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: expectedStart,
+        p_end_date: expectedEnd,
+      });
+    });
+
+    it('should handle partial date bounds (startDate only or endDate only)', async () => {
+      const rpcSpy = vi
+        .spyOn(service.supabase, 'rpc')
+        .mockResolvedValue({
+          data: mockMetrics,
+          error: null,
+        } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      const start = new Date(2026, 8, 15, 11, 30);
+      await service.getDashboardMetrics({ startDate: start, endDate: null });
+
+      expect(rpcSpy).toHaveBeenNthCalledWith(1, 'get_dashboard_metrics', {
+        p_start_date: new Date(2026, 8, 15, 0, 0, 0, 0).toISOString(),
+        p_end_date: null,
+      });
+
+      const end = new Date(2026, 8, 30, 10, 0);
+      await service.getDashboardMetrics({ startDate: null, endDate: end });
+
+      expect(rpcSpy).toHaveBeenNthCalledWith(2, 'get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: new Date(2026, 8, 30, 23, 59, 59, 999).toISOString(),
+      });
     });
 
     it('should throw an error when supabase.rpc returns an error object', async () => {
