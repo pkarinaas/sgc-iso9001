@@ -3,7 +3,7 @@ import { Location } from '@angular/common';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { MessageService } from 'primeng/api';
+import { ConfirmationService, MessageService, type Confirmation } from 'primeng/api';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { ExternalDocumentListComponent } from './external-document-list.component';
 import { ExternalDocumentService } from '../../../core/services/external-document.service';
@@ -20,6 +20,7 @@ describe('ExternalDocumentListComponent', () => {
   let component: ExternalDocumentListComponent;
   let location: Location;
   let mockMessageService: MessageService;
+  let mockConfirmationService: ConfirmationService;
 
   const mockProcesses: Process[] = [
     {
@@ -91,6 +92,10 @@ describe('ExternalDocumentListComponent', () => {
     getExternalDocuments: vi.fn().mockResolvedValue(mockExternalDocs),
     getPdfUrl: vi.fn().mockResolvedValue('https://storage.supabase.co/signed/external/manual.pdf'),
     downloadPdf: vi.fn().mockResolvedValue(undefined),
+    createExternalDocument: vi.fn().mockResolvedValue(undefined),
+    updateExternalDocument: vi.fn().mockResolvedValue(undefined),
+    discontinueExternalDocument: vi.fn().mockResolvedValue(undefined),
+    deleteExternalDocument: vi.fn().mockResolvedValue(undefined),
   };
 
   const mockProcessService = {
@@ -123,9 +128,14 @@ describe('ExternalDocumentListComponent', () => {
       'https://storage.supabase.co/signed/external/manual.pdf',
     );
     mockExternalDocumentService.downloadPdf.mockResolvedValue(undefined);
+    mockExternalDocumentService.createExternalDocument.mockResolvedValue(undefined);
+    mockExternalDocumentService.updateExternalDocument.mockResolvedValue(undefined);
+    mockExternalDocumentService.discontinueExternalDocument.mockResolvedValue(undefined);
+    mockExternalDocumentService.deleteExternalDocument.mockResolvedValue(undefined);
 
     mockMessageService = new MessageService();
     vi.spyOn(mockMessageService, 'add');
+    mockConfirmationService = new ConfirmationService();
 
     await TestBed.configureTestingModule({
       imports: [ExternalDocumentListComponent],
@@ -139,11 +149,15 @@ describe('ExternalDocumentListComponent', () => {
         { provide: ProcessService, useValue: mockProcessService },
         { provide: AuthService, useValue: mockAuthService },
         { provide: MessageService, useValue: mockMessageService },
+        { provide: ConfirmationService, useValue: mockConfirmationService },
       ],
     })
       .overrideComponent(ExternalDocumentListComponent, {
         set: {
-          providers: [{ provide: MessageService, useValue: mockMessageService }],
+          providers: [
+            { provide: MessageService, useValue: mockMessageService },
+            { provide: ConfirmationService, useValue: mockConfirmationService },
+          ],
         },
       })
       .compileComponents();
@@ -303,5 +317,217 @@ describe('ExternalDocumentListComponent', () => {
         detail: 'Storage error',
       }),
     );
+  });
+
+  describe('Management CRUD & Role Visibility', () => {
+    it('should show upload and management actions only for ADMIN and APPROVER roles', () => {
+      const restrictedRoles = ['READER', 'EDITOR', 'REVIEWER'] as const;
+      for (const role of restrictedRoles) {
+        component.currentUserRoles = [role];
+        fixture.detectChanges();
+
+        expect(component.canManageExternalDocs()).toBe(false);
+        expect(fixture.nativeElement.querySelector('#btn-open-upload-external-doc')).toBeNull();
+        expect(fixture.nativeElement.querySelector('#btn-edit-external-ext-1')).toBeNull();
+        expect(fixture.nativeElement.querySelector('#btn-discontinue-external-ext-1')).toBeNull();
+        expect(fixture.nativeElement.querySelector('#btn-delete-external-ext-1')).toBeNull();
+      }
+
+      for (const allowedRole of ['ADMIN', 'APPROVER'] as const) {
+        component.currentUserRoles = [allowedRole];
+        fixture.detectChanges();
+
+        expect(component.canManageExternalDocs()).toBe(true);
+        expect(
+          fixture.nativeElement.querySelector('#btn-open-upload-external-doc'),
+        ).toBeTruthy();
+        expect(fixture.nativeElement.querySelector('#btn-edit-external-ext-1')).toBeTruthy();
+        expect(
+          fixture.nativeElement.querySelector('#btn-discontinue-external-ext-1'),
+        ).toBeTruthy();
+        expect(fixture.nativeElement.querySelector('#btn-delete-external-ext-1')).toBeTruthy();
+      }
+    });
+
+    it('should validate required fields and PDF rules in create modal and submit valid document', async () => {
+      component.currentUserRoles = ['ADMIN'];
+      fixture.detectChanges();
+
+      component.openCreateModal();
+      expect(component.isFormModalVisible()).toBe(true);
+      expect(component.isEditMode()).toBe(false);
+
+      // Submit invalid empty form
+      await component.submitForm();
+      expect(mockExternalDocumentService.createExternalDocument).not.toHaveBeenCalled();
+      expect(component.fileError()).toBe('Debe adjuntar el archivo PDF del documento externo.');
+
+      // Reject non-PDF file via drop
+      const invalidFile = new File(['hello'], 'invalid.txt', { type: 'text/plain' });
+      component.onFileSelected({ target: { files: [invalidFile], value: 'fake' } } as unknown as Event);
+      expect(component.selectedFile()).toBeNull();
+      expect(component.fileError()).toBe('Solo se permiten archivos en formato PDF (.pdf).');
+
+      // Select valid PDF and populate form
+      const validFile = new File(['%PDF-1.4'], 'manual-bs200.pdf', { type: 'application/pdf' });
+      component.onFileSelected({ target: { files: [validFile], value: 'fake' } } as unknown as Event);
+      expect(component.selectedFile()).toBe(validFile);
+      expect(component.fileError()).toBeNull();
+
+      component.documentForm.setValue({
+        title: 'Manual Analizador BS-200',
+        provider: 'Mindray',
+        process_area: 'quimica_clinica',
+      });
+
+      await component.submitForm();
+
+      expect(mockExternalDocumentService.createExternalDocument).toHaveBeenCalledWith(
+        {
+          title: 'Manual Analizador BS-200',
+          provider: 'Mindray',
+          process_area: 'quimica_clinica',
+        },
+        validFile,
+      );
+      expect(component.isFormModalVisible()).toBe(false);
+      expect(mockExternalDocumentService.getExternalDocuments).toHaveBeenCalledTimes(2);
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento cargado',
+        }),
+      );
+    });
+
+    it('should prefill edit modal, allow metadata-only save without new PDF, and support PDF replacement', async () => {
+      component.currentUserRoles = ['APPROVER'];
+      const targetDoc = mockExternalDocs[0];
+
+      component.openEditModal(targetDoc);
+      expect(component.isFormModalVisible()).toBe(true);
+      expect(component.isEditMode()).toBe(true);
+      expect(component.documentForm.getRawValue()).toEqual({
+        title: targetDoc.title,
+        provider: targetDoc.provider,
+        process_area: targetDoc.process_area,
+      });
+
+      // Metadata-only edit
+      component.documentForm.patchValue({ title: 'Manual BS-200 Revisado' });
+      await component.submitForm();
+
+      expect(mockExternalDocumentService.updateExternalDocument).toHaveBeenCalledWith(
+        targetDoc.id,
+        {
+          title: 'Manual BS-200 Revisado',
+          provider: targetDoc.provider,
+          process_area: targetDoc.process_area,
+        },
+        null,
+        targetDoc.file_path,
+      );
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento actualizado',
+        }),
+      );
+
+      // Reopen and replace PDF
+      component.openEditModal(targetDoc);
+      const replacementPdf = new File(['%PDF-1.6'], 'manual-nuevo.pdf', {
+        type: 'application/pdf',
+      });
+      component.onFileSelected({
+        target: { files: [replacementPdf], value: 'fake' },
+      } as unknown as Event);
+
+      await component.submitForm();
+      expect(mockExternalDocumentService.updateExternalDocument).toHaveBeenLastCalledWith(
+        targetDoc.id,
+        {
+          title: targetDoc.title,
+          provider: targetDoc.provider,
+          process_area: targetDoc.process_area,
+        },
+        replacementPdf,
+        targetDoc.file_path,
+      );
+    });
+
+    it('should confirm before discontinuing an ACTIVE external document and show toast on success or failure', async () => {
+      component.currentUserRoles = ['ADMIN'];
+      const targetDoc = mockExternalDocs[0];
+      const confirmSpy = vi
+        .spyOn(mockConfirmationService, 'confirm')
+        .mockImplementation(() => mockConfirmationService);
+
+      component.confirmDiscontinue(targetDoc);
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      const config = confirmSpy.mock.calls[0][0] as Confirmation;
+      expect(config.message).toContain(
+        `¿Desea dar de baja el documento "${targetDoc.title}"? Pasará a estado Dado de baja y dejará de figurar como vigente.`,
+      );
+      expect(mockExternalDocumentService.discontinueExternalDocument).not.toHaveBeenCalled();
+
+      config.accept?.();
+      await vi.waitFor(() => {
+        expect(mockExternalDocumentService.discontinueExternalDocument).toHaveBeenCalledWith(
+          targetDoc.id,
+        );
+      });
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento dado de baja',
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(component.actionInProgressDocId()).toBeNull();
+      });
+
+      // Error branch
+      mockExternalDocumentService.discontinueExternalDocument.mockRejectedValueOnce(
+        new Error('RLS error'),
+      );
+      component.confirmDiscontinue(targetDoc);
+      const retryConfig = confirmSpy.mock.calls[1][0] as Confirmation;
+      retryConfig.accept?.();
+      await vi.waitFor(() => {
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error al dar de baja',
+            detail: 'RLS error',
+          }),
+        );
+      });
+    });
+
+    it('should confirm before permanently deleting an external document and clean up list', async () => {
+      component.currentUserRoles = ['APPROVER'];
+      const targetDoc = mockExternalDocs[2];
+      const confirmSpy = vi
+        .spyOn(mockConfirmationService, 'confirm')
+        .mockImplementation((opts: Confirmation) => {
+          opts.accept?.();
+          return mockConfirmationService;
+        });
+
+      component.confirmDelete(targetDoc);
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      expect(confirmSpy.mock.calls[0][0].message).toContain('eliminar permanentemente');
+
+      await vi.waitFor(() => {
+        expect(mockExternalDocumentService.deleteExternalDocument).toHaveBeenCalledWith(targetDoc);
+      });
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento eliminado',
+        }),
+      );
+    });
   });
 });

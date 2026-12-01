@@ -1,3 +1,6 @@
+/** Maximum allowed PDF file size for external documents in bytes (10 MB). */
+export const MAX_EXTERNAL_PDF_SIZE_BYTES = 10 * 1024 * 1024;
+
 /** Allowed lifecycle statuses for controlled external documents. */
 export type ExternalDocumentStatus = 'ACTIVE' | 'DISCONTINUED';
 
@@ -21,6 +24,20 @@ export interface ExternalDocument {
   updated_at: string;
   uploader_name: string;
   uploader_email?: string | null;
+}
+
+/** Input payload for creating a new external document record. */
+export interface CreateExternalDocumentPayload {
+  title: string;
+  provider: string;
+  process_area: string;
+}
+
+/** Input payload for updating metadata of an existing external document. */
+export interface UpdateExternalDocumentPayload {
+  title: string;
+  provider: string;
+  process_area: string;
 }
 
 /** Filter state applied to the External Documents table. */

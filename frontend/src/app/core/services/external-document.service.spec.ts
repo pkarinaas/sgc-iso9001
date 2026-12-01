@@ -189,4 +189,226 @@ describe('ExternalDocumentService', () => {
       'Error al descargar el documento externo: El archivo PDF no se encontró en el almacenamiento.',
     );
   });
+
+  describe('CRUD lifecycle operations', () => {
+    it('should validate PDF file type, empty files, and 10 MB limit', () => {
+      const nonPdf = new File(['hello'], 'notes.txt', { type: 'text/plain' });
+      expect(() => service.validatePdfFile(nonPdf)).toThrow(
+        'Solo se permiten archivos en formato PDF (.pdf).',
+      );
+
+      const emptyPdf = new File([], 'empty.pdf', { type: 'application/pdf' });
+      expect(() => service.validatePdfFile(emptyPdf)).toThrow(
+        'El archivo PDF seleccionado está vacío.',
+      );
+
+      const oversizedPdf = new File(['x'], 'big.pdf', { type: 'application/pdf' });
+      Object.defineProperty(oversizedPdf, 'size', {
+        value: ExternalDocumentService.MAX_FILE_SIZE_BYTES + 1,
+      });
+      expect(() => service.validatePdfFile(oversizedPdf)).toThrow(
+        'El archivo PDF supera el límite máximo permitido de 10 MB.',
+      );
+    });
+
+    it('should create external document, upload PDF under external/, and insert ACTIVE row', async () => {
+      const file = new File(['%PDF-1.4'], 'Manual Óptico BS200.pdf', {
+        type: 'application/pdf',
+      });
+      vi.spyOn(Date, 'now').mockReturnValue(1732999999000);
+      vi.spyOn(service.supabase.auth, 'getUser').mockResolvedValueOnce({
+        data: { user: { id: 'admin-usr-1' } },
+        error: null,
+      } as never);
+
+      const uploadSpy = vi.fn().mockResolvedValue({ data: { path: 'external/x.pdf' }, error: null });
+      const removeSpy = vi.fn().mockResolvedValue({ data: [], error: null });
+      vi.spyOn(service.supabase.storage, 'from').mockReturnValue({
+        upload: uploadSpy,
+        remove: removeSpy,
+      } as never);
+
+      const insertSpy = vi.fn().mockResolvedValue({ error: null });
+      vi.spyOn(service.supabase, 'from').mockReturnValue({ insert: insertSpy } as never);
+
+      await service.createExternalDocument(
+        {
+          title: '  Manual Analizador  ',
+          provider: '  Mindray  ',
+          process_area: 'quimica_clinica',
+        },
+        file,
+      );
+
+      expect(uploadSpy).toHaveBeenCalledWith(
+        'external/1732999999000_manual_optico_bs200.pdf',
+        file,
+        { contentType: 'application/pdf', upsert: false },
+      );
+      expect(insertSpy).toHaveBeenCalledWith({
+        title: 'Manual Analizador',
+        provider: 'Mindray',
+        process_area: 'quimica_clinica',
+        file_path: 'external/1732999999000_manual_optico_bs200.pdf',
+        file_name: 'Manual Óptico BS200.pdf',
+        status: 'ACTIVE',
+        uploaded_by: 'admin-usr-1',
+      });
+      expect(removeSpy).not.toHaveBeenCalled();
+    });
+
+    it('should clean up uploaded storage object if DB insert fails during createExternalDocument', async () => {
+      const file = new File(['%PDF-1.4'], 'manual.pdf', { type: 'application/pdf' });
+      vi.spyOn(Date, 'now').mockReturnValue(1732999999111);
+      vi.spyOn(service.supabase.auth, 'getUser').mockResolvedValueOnce({
+        data: { user: { id: 'admin-usr-1' } },
+        error: null,
+      } as never);
+
+      const uploadSpy = vi.fn().mockResolvedValue({ data: { path: 'external/ok.pdf' }, error: null });
+      const removeSpy = vi.fn().mockResolvedValue({ data: [], error: null });
+      vi.spyOn(service.supabase.storage, 'from').mockReturnValue({
+        upload: uploadSpy,
+        remove: removeSpy,
+      } as never);
+
+      const insertSpy = vi.fn().mockResolvedValue({
+        error: { message: 'new row violates row-level security policy' },
+      });
+      vi.spyOn(service.supabase, 'from').mockReturnValue({ insert: insertSpy } as never);
+
+      await expect(
+        service.createExternalDocument(
+          { title: 'Manual', provider: 'Roche', process_area: 'quimica_clinica' },
+          file,
+        ),
+      ).rejects.toThrow(
+        'Error al registrar el documento externo: No tienes permisos para realizar esta operación en la base de datos.',
+      );
+
+      expect(removeSpy).toHaveBeenCalledWith(['external/1732999999111_manual.pdf']);
+    });
+
+    it('should update metadata only without touching storage when no replacement file is provided', async () => {
+      const eqSpy = vi.fn().mockResolvedValue({ error: null });
+      const updateSpy = vi.fn().mockReturnValue({ eq: eqSpy });
+      const storageFromSpy = vi.spyOn(service.supabase.storage, 'from');
+      vi.spyOn(service.supabase, 'from').mockReturnValue({ update: updateSpy } as never);
+
+      await service.updateExternalDocument('ext-1', {
+        title: 'Título Actualizado',
+        provider: 'Mindray Argentina',
+        process_area: 'hematologia',
+      });
+
+      expect(storageFromSpy).not.toHaveBeenCalled();
+      expect(updateSpy).toHaveBeenCalledWith({
+        title: 'Título Actualizado',
+        provider: 'Mindray Argentina',
+        process_area: 'hematologia',
+      });
+      expect(eqSpy).toHaveBeenCalledWith('id', 'ext-1');
+    });
+
+    it('should upload new PDF, update DB row, and remove previous file when replacing PDF', async () => {
+      const newFile = new File(['%PDF-1.5'], 'Manual v2.pdf', { type: 'application/pdf' });
+      vi.spyOn(Date, 'now').mockReturnValue(1733000000000);
+
+      const uploadSpy = vi.fn().mockResolvedValue({ data: { path: 'external/new.pdf' }, error: null });
+      const removeSpy = vi.fn().mockResolvedValue({ data: [], error: null });
+      vi.spyOn(service.supabase.storage, 'from').mockReturnValue({
+        upload: uploadSpy,
+        remove: removeSpy,
+      } as never);
+
+      const eqSpy = vi.fn().mockResolvedValue({ error: null });
+      const updateSpy = vi.fn().mockReturnValue({ eq: eqSpy });
+      vi.spyOn(service.supabase, 'from').mockReturnValue({ update: updateSpy } as never);
+
+      await service.updateExternalDocument(
+        'ext-1',
+        { title: 'Manual v2', provider: 'Mindray', process_area: 'quimica_clinica' },
+        newFile,
+        'external/old.pdf',
+      );
+
+      expect(uploadSpy).toHaveBeenCalledWith(
+        'external/1733000000000_manual_v2.pdf',
+        newFile,
+        { contentType: 'application/pdf', upsert: false },
+      );
+      expect(updateSpy).toHaveBeenCalledWith({
+        title: 'Manual v2',
+        provider: 'Mindray',
+        process_area: 'quimica_clinica',
+        file_path: 'external/1733000000000_manual_v2.pdf',
+        file_name: 'Manual v2.pdf',
+      });
+      expect(removeSpy).toHaveBeenCalledWith(['external/old.pdf']);
+    });
+
+    it('should roll back newly uploaded PDF if DB update fails during replacement', async () => {
+      const newFile = new File(['%PDF-1.5'], 'Manual v2.pdf', { type: 'application/pdf' });
+      vi.spyOn(Date, 'now').mockReturnValue(1733000000222);
+
+      const uploadSpy = vi.fn().mockResolvedValue({ data: { path: 'external/new.pdf' }, error: null });
+      const removeSpy = vi.fn().mockResolvedValue({ data: [], error: null });
+      vi.spyOn(service.supabase.storage, 'from').mockReturnValue({
+        upload: uploadSpy,
+        remove: removeSpy,
+      } as never);
+
+      const eqSpy = vi.fn().mockResolvedValue({ error: { message: 'Update failed' } });
+      const updateSpy = vi.fn().mockReturnValue({ eq: eqSpy });
+      vi.spyOn(service.supabase, 'from').mockReturnValue({ update: updateSpy } as never);
+
+      await expect(
+        service.updateExternalDocument(
+          'ext-1',
+          { title: 'Manual v2', provider: 'Mindray', process_area: 'quimica_clinica' },
+          newFile,
+          'external/old.pdf',
+        ),
+      ).rejects.toThrow('Error al actualizar el documento externo: Update failed');
+
+      expect(removeSpy).toHaveBeenCalledWith(['external/1733000000222_manual_v2.pdf']);
+    });
+
+    it('should discontinue external document and delete row with storage cleanup', async () => {
+      const eqUpdateSpy = vi.fn().mockResolvedValue({ error: null });
+      const updateSpy = vi.fn().mockReturnValue({ eq: eqUpdateSpy });
+      const eqDeleteSpy = vi.fn().mockResolvedValue({ error: null });
+      const deleteSpy = vi.fn().mockReturnValue({ eq: eqDeleteSpy });
+      vi.spyOn(service.supabase, 'from').mockImplementation(
+        () => ({ update: updateSpy, delete: deleteSpy }) as never,
+      );
+
+      const removeSpy = vi.fn().mockResolvedValue({ data: [], error: null });
+      vi.spyOn(service.supabase.storage, 'from').mockReturnValue({
+        remove: removeSpy,
+      } as never);
+
+      await service.discontinueExternalDocument('ext-1');
+      expect(updateSpy).toHaveBeenCalledWith({ status: 'DISCONTINUED' });
+      expect(eqUpdateSpy).toHaveBeenCalledWith('id', 'ext-1');
+
+      const targetDoc: ExternalDocument = {
+        id: 'ext-1',
+        title: 'Manual',
+        provider: 'Mindray',
+        process_area: 'quimica_clinica',
+        file_path: 'external/manual.pdf',
+        file_name: 'manual.pdf',
+        status: 'ACTIVE',
+        uploaded_by: 'usr-1',
+        created_at: '',
+        updated_at: '',
+        uploader_name: 'Ana',
+      };
+
+      await service.deleteExternalDocument(targetDoc);
+      expect(eqDeleteSpy).toHaveBeenCalledWith('id', 'ext-1');
+      expect(removeSpy).toHaveBeenCalledWith(['external/manual.pdf']);
+    });
+  });
 });
