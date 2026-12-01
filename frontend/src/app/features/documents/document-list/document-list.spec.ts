@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { FilterService, MessageService, ConfirmationService, type Confirmation } from 'primeng/api';
 import type { Table } from 'primeng/table';
@@ -186,6 +187,7 @@ describe('DocumentListComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DocumentListComponent],
       providers: [
+        provideRouter([]),
         provideNoopAnimations(),
         FilterService,
         ConfirmationService,
@@ -209,6 +211,51 @@ describe('DocumentListComponent', () => {
     fixture = TestBed.createComponent(DocumentListComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  it('should render the Volver al Repositorio back-link pointing to /documents', () => {
+    const backLink = fixture.nativeElement.querySelector(
+      '#link-back-to-repository',
+    ) as HTMLAnchorElement | null;
+    expect(backLink).toBeTruthy();
+    expect(backLink?.getAttribute('routerLink')).toBe('/documents');
+    expect(backLink?.classList.contains('sgc-back-link')).toBe(true);
+    expect(backLink?.textContent).toContain('Volver al Repositorio');
+  });
+
+  it('should allow READER to view all APPROVED documents across processes and filter by process', () => {
+    mockDocumentService.documents.set([
+      {
+        ...mockDocuments[0],
+        id: 'doc-approved-qc',
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+      },
+      {
+        ...mockDocuments[1],
+        id: 'doc-approved-hm',
+        status: 'APPROVED',
+        process_area: 'hematologia',
+      },
+    ]);
+    component.currentUserRole = 'READER';
+    component.selectedProcess = null;
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual([
+      'doc-approved-qc',
+      'doc-approved-hm',
+    ]);
+    expect(component.processFilterOptions().map((option) => option.code)).toEqual([
+      null,
+      'quimica_clinica',
+      'hematologia',
+    ]);
+
+    component.selectedProcess = 'hematologia';
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-approved-hm']);
   });
 
   // Component lifecycle

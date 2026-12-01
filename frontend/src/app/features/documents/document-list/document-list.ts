@@ -9,6 +9,7 @@ import {
   signal,
   ViewChild,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import {
   FormsModule,
   ReactiveFormsModule,
@@ -94,6 +95,7 @@ export interface ProcessFilterOption {
   templateUrl: './document-list.html',
   styleUrl: './document-list.css',
   imports: [
+    RouterLink,
     FormsModule,
     ReactiveFormsModule,
     TableModule,

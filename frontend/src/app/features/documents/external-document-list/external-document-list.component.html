@@ -1,0 +1,532 @@
+<p-toast />
+<p-confirmdialog [style]="{ width: '450px' }" />
+<section class="external-doc-page">
+  <!-- Page header -->
+  <header class="external-doc-header">
+    <div class="external-doc-header__titles">
+      <a id="link-back-to-repository" routerLink="/documents" class="sgc-back-link">
+        <i class="pi pi-arrow-left text-xs" aria-hidden="true"></i>
+        <span>Volver al Repositorio</span>
+      </a>
+      <h1 class="external-doc-header__title">Documentos Externos</h1>
+      <p class="external-doc-header__subtitle">
+        Manuales de equipos, insertos de reactivos e indicaciones de origen externo vigentes
+      </p>
+    </div>
+
+    <div class="external-doc-header__actions">
+      @if (canManageExternalDocs()) {
+        <button
+          id="btn-open-upload-external-doc"
+          type="button"
+          pButton
+          class="btn-upload-external-doc"
+          (click)="openCreateModal()"
+        >
+          <i class="pi pi-plus" pButtonIcon></i>
+          <span pButtonLabel>Subir Documento Externo</span>
+        </button>
+      }
+    </div>
+  </header>
+
+  <!-- Error banner -->
+  @if (externalDocumentService.error()) {
+    <div id="external-doc-error-banner" class="external-doc-error" role="alert">
+      <i class="pi pi-exclamation-triangle" aria-hidden="true"></i>
+      <span>{{ externalDocumentService.error() }}</span>
+    </div>
+  }
+
+  <!-- Master list white card -->
+  <div class="external-doc-table-card">
+    <div class="external-doc-card-header">
+      <h2 class="external-doc-card-header__title">Listado de Documentos Externos</h2>
+    </div>
+
+    <p-table
+      #extDt
+      [value]="filteredDocuments()"
+      [loading]="externalDocumentService.loading()"
+      [paginator]="true"
+      [rows]="10"
+      [rowsPerPageOptions]="[10, 25, 50]"
+      [sortMode]="'single'"
+      [showCurrentPageReport]="true"
+      currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} documentos externos"
+      styleClass="p-datatable-striped p-datatable-gridlines"
+    >
+      <!-- Filters bar -->
+      <ng-template #caption>
+        <div class="external-doc-filters">
+          <p-iconfield class="external-doc-filters__search">
+            <p-inputicon styleClass="pi pi-search" />
+            <input
+              id="input-external-doc-search"
+              pInputText
+              pSize="small"
+              type="text"
+              [value]="searchQuery()"
+              (input)="onSearchInput($event)"
+              placeholder="Buscar por título o proveedor..."
+            />
+          </p-iconfield>
+
+          <p-select
+            id="select-external-doc-provider"
+            size="small"
+            [options]="providerOptions()"
+            [ngModel]="selectedProvider()"
+            (ngModelChange)="onProviderChange($event)"
+            optionLabel="label"
+            optionValue="value"
+            placeholder="Todos los proveedores"
+            [showClear]="true"
+            class="external-doc-filters__select"
+            appendTo="body"
+          />
+
+          <p-select
+            id="select-external-doc-process"
+            size="small"
+            [options]="processFilterOptions()"
+            [ngModel]="selectedProcess()"
+            (ngModelChange)="onProcessChange($event)"
+            optionLabel="name"
+            optionValue="code"
+            [loading]="processService.loading()"
+            placeholder="Todos los procesos"
+            [showClear]="true"
+            class="external-doc-filters__select"
+            appendTo="body"
+          />
+
+          @if (canFilterByStatus()) {
+            <p-select
+              id="select-external-doc-status"
+              size="small"
+              [options]="statusOptions"
+              [ngModel]="selectedStatus()"
+              (ngModelChange)="onStatusChange($event)"
+              optionLabel="label"
+              optionValue="value"
+              placeholder="Todos los estados"
+              [showClear]="true"
+              class="external-doc-filters__select"
+              appendTo="body"
+            />
+          }
+        </div>
+      </ng-template>
+
+      <!-- Column headers -->
+      <ng-template #header>
+        <tr>
+          <th pSortableColumn="title">Título <p-sort-icon field="title" /></th>
+          <th pSortableColumn="provider">Proveedor <p-sort-icon field="provider" /></th>
+          <th pSortableColumn="process_area">Proceso <p-sort-icon field="process_area" /></th>
+          <th>Estado</th>
+          <th>Cargado por</th>
+          <th pSortableColumn="created_at">Fecha de carga <p-sort-icon field="created_at" /></th>
+          <th class="col-actions">Acciones</th>
+        </tr>
+      </ng-template>
+
+      <!-- Row body -->
+      <ng-template #body let-doc>
+        <tr>
+          <td class="external-doc-title-cell">{{ doc.title }}</td>
+          <td>{{ doc.provider }}</td>
+          <td>
+            <span class="process-pill">{{ getProcessLabel(doc.process_area) }}</span>
+          </td>
+          <td>
+            <span class="sgc-ext-badge" [attr.data-status]="doc.status">
+              <span class="sgc-ext-badge__dot" aria-hidden="true"></span>
+              {{ getStatusLabel(doc.status) }}
+            </span>
+          </td>
+          <td>{{ doc.uploader_name }}</td>
+          <td>{{ formatDate(doc.created_at) }}</td>
+          <td class="col-actions">
+            <div class="external-doc-actions">
+              <button
+                [id]="'btn-view-external-' + doc.id"
+                type="button"
+                pButton
+                class="p-button-rounded p-button-text p-button-sm ext-action-btn ext-action-btn--view"
+                [loading]="loadingViewerDocId() === doc.id"
+                [disabled]="loadingViewerDocId() !== null"
+                pTooltip="Ver documento"
+                tooltipPosition="top"
+                tooltipStyleClass="sgc-tooltip"
+                aria-label="Ver documento"
+                (click)="openPdfViewer(doc)"
+              >
+                <i
+                  [class]="loadingViewerDocId() === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-eye'"
+                  aria-hidden="true"
+                ></i>
+              </button>
+
+              <button
+                [id]="'btn-download-external-' + doc.id"
+                type="button"
+                pButton
+                class="p-button-rounded p-button-text p-button-sm ext-action-btn ext-action-btn--download"
+                [loading]="downloadingDocId() === doc.id"
+                [disabled]="downloadingDocId() === doc.id"
+                pTooltip="Descargar PDF"
+                tooltipPosition="top"
+                tooltipStyleClass="sgc-tooltip"
+                aria-label="Descargar PDF"
+                (click)="downloadDocument(doc)"
+              >
+                <i
+                  [class]="
+                    downloadingDocId() === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-download'
+                  "
+                  aria-hidden="true"
+                ></i>
+              </button>
+
+              @if (canManageExternalDocs()) {
+                @if (doc.status === 'ACTIVE') {
+                  <button
+                    [id]="'btn-edit-external-' + doc.id"
+                    type="button"
+                    pButton
+                    class="p-button-rounded p-button-text p-button-sm ext-action-btn ext-action-btn--edit"
+                    [disabled]="actionInProgressDocId() === doc.id"
+                    pTooltip="Editar documento"
+                    tooltipPosition="top"
+                    tooltipStyleClass="sgc-tooltip"
+                    aria-label="Editar documento"
+                    (click)="openEditModal(doc)"
+                  >
+                    <i class="pi pi-pencil" aria-hidden="true"></i>
+                  </button>
+
+                  <button
+                    [id]="'btn-discontinue-external-' + doc.id"
+                    type="button"
+                    pButton
+                    class="p-button-rounded p-button-text p-button-sm ext-action-btn ext-action-btn--discontinue"
+                    [disabled]="actionInProgressDocId() === doc.id"
+                    pTooltip="Dar de baja"
+                    tooltipPosition="top"
+                    tooltipStyleClass="sgc-tooltip"
+                    aria-label="Dar de baja"
+                    (click)="confirmDiscontinue(doc)"
+                  >
+                    <i class="pi pi-ban" aria-hidden="true"></i>
+                  </button>
+                }
+
+                <button
+                  [id]="'btn-delete-external-' + doc.id"
+                  type="button"
+                  pButton
+                  class="p-button-rounded p-button-text p-button-sm ext-action-btn ext-action-btn--delete"
+                  [disabled]="actionInProgressDocId() === doc.id"
+                  pTooltip="Eliminar documento"
+                  tooltipPosition="top"
+                  tooltipStyleClass="sgc-tooltip"
+                  aria-label="Eliminar documento"
+                  (click)="confirmDelete(doc)"
+                >
+                  <i class="pi pi-trash" aria-hidden="true"></i>
+                </button>
+              }
+            </div>
+          </td>
+        </tr>
+      </ng-template>
+
+      <!-- Empty state -->
+      <ng-template #emptymessage>
+        <tr>
+          <td colspan="7" class="external-doc-empty">
+            <i class="pi pi-folder-open external-doc-empty__icon" aria-hidden="true"></i>
+            <p>No se encontraron documentos externos</p>
+          </td>
+        </tr>
+      </ng-template>
+    </p-table>
+  </div>
+</section>
+
+<!-- Create / Edit External Document Modal -->
+<p-dialog
+  id="dialog-external-doc-form"
+  [visible]="isFormModalVisible()"
+  (visibleChange)="!$event && closeFormModal()"
+  [modal]="true"
+  [style]="{ width: '560px', 'max-width': '95vw' }"
+  [header]="isEditMode() ? 'Editar Documento Externo' : 'Cargar Documento Externo'"
+  [closable]="!isSubmittingForm()"
+  appendTo="body"
+  (onHide)="closeFormModal()"
+>
+  <form [formGroup]="documentForm" (ngSubmit)="submitForm()" class="ext-dialog-form">
+    <!-- Title -->
+    <div class="ext-form-field">
+      <label for="input-external-form-title" class="ext-form-label">
+        Título <span class="required-mark" aria-hidden="true">*</span>
+      </label>
+      <input
+        id="input-external-form-title"
+        type="text"
+        pInputText
+        formControlName="title"
+        placeholder="Ej. Manual de Analizador Bioquímico BS-200"
+        class="ext-form-input"
+        [class.ng-invalid]="
+          documentForm.controls.title.invalid && documentForm.controls.title.touched
+        "
+      />
+      @if (documentForm.controls.title.invalid && documentForm.controls.title.touched) {
+        <small id="error-external-form-title" class="ext-form-error">
+          El título es obligatorio.
+        </small>
+      }
+    </div>
+
+    <!-- Provider -->
+    <div class="ext-form-field">
+      <label for="input-external-form-provider" class="ext-form-label">
+        Proveedor <span class="required-mark" aria-hidden="true">*</span>
+      </label>
+      <input
+        id="input-external-form-provider"
+        type="text"
+        pInputText
+        formControlName="provider"
+        placeholder="Ej. Mindray / Wiener Lab / Roche"
+        class="ext-form-input"
+        [class.ng-invalid]="
+          documentForm.controls.provider.invalid && documentForm.controls.provider.touched
+        "
+      />
+      @if (documentForm.controls.provider.invalid && documentForm.controls.provider.touched) {
+        <small id="error-external-form-provider" class="ext-form-error">
+          El proveedor es obligatorio.
+        </small>
+      }
+    </div>
+
+    <!-- Process -->
+    <div class="ext-form-field">
+      <label for="select-external-form-process" class="ext-form-label">
+        Proceso <span class="required-mark" aria-hidden="true">*</span>
+      </label>
+      <p-select
+        id="select-external-form-process"
+        formControlName="process_area"
+        [options]="formProcessOptions()"
+        optionLabel="name"
+        optionValue="code"
+        [loading]="processService.loading()"
+        placeholder="Seleccione un proceso"
+        appendTo="body"
+        class="w-full ext-form-select"
+        [class.ng-invalid]="
+          documentForm.controls.process_area.invalid && documentForm.controls.process_area.touched
+        "
+      />
+      @if (
+        documentForm.controls.process_area.invalid && documentForm.controls.process_area.touched
+      ) {
+        <small id="error-external-form-process" class="ext-form-error">
+          El proceso es obligatorio.
+        </small>
+      }
+    </div>
+
+    <!-- PDF Dropzone -->
+    <div class="ext-form-field">
+      <label for="input-external-doc-file" class="ext-form-label">
+        Archivo PDF
+        @if (!isEditMode()) {
+          <span class="required-mark" aria-hidden="true">*</span>
+        } @else {
+          <span class="ext-form-optional">(opcional para reemplazar el actual)</span>
+        }
+      </label>
+
+      @if (isEditMode() && editingDocument(); as currentDoc) {
+        @if (!selectedFile()) {
+          <div id="external-doc-current-file" class="ext-current-file-chip">
+            <i class="pi pi-file-pdf" aria-hidden="true"></i>
+            <span class="ext-current-file-chip__name">
+              Archivo actual: {{ currentDoc.file_name || 'documento.pdf' }}
+            </span>
+          </div>
+        }
+      }
+
+      <input
+        #pdfFileInput
+        id="input-external-doc-file"
+        type="file"
+        accept="application/pdf,.pdf"
+        hidden
+        (change)="onFileSelected($event)"
+      />
+
+      @if (selectedFile(); as file) {
+        <div id="external-doc-selected-file" class="ext-selected-file-chip">
+          <div class="ext-selected-file-chip__info">
+            <i class="pi pi-file-pdf ext-selected-file-chip__icon" aria-hidden="true"></i>
+            <div class="ext-selected-file-chip__meta">
+              <span class="ext-selected-file-chip__name">{{ file.name }}</span>
+              <span class="ext-selected-file-chip__size">{{ formatFileSize(file.size) }}</span>
+            </div>
+          </div>
+          <button
+            id="btn-clear-selected-external-file"
+            type="button"
+            class="ext-selected-file-chip__clear"
+            aria-label="Quitar archivo seleccionado"
+            (click)="clearSelectedFile()"
+          >
+            <i class="pi pi-times" aria-hidden="true"></i>
+          </button>
+        </div>
+      } @else {
+        <div
+          id="external-doc-dropzone"
+          class="ext-dropzone"
+          [class.ext-dropzone--dragover]="isDragOver()"
+          role="button"
+          tabindex="0"
+          aria-label="Seleccionar o arrastrar un archivo PDF"
+          (click)="triggerFilePicker()"
+          (keydown.enter)="triggerFilePicker()"
+          (keydown.space)="triggerFilePicker(); $event.preventDefault()"
+          (dragover)="onDragOver($event)"
+          (dragleave)="onDragLeave($event)"
+          (drop)="onFileDrop($event)"
+        >
+          <i class="pi pi-file-pdf ext-dropzone__icon" aria-hidden="true"></i>
+          <span class="ext-dropzone__title">
+            {{
+              isEditMode()
+                ? 'Hacé clic o arrastrá un nuevo PDF para reemplazar'
+                : 'Hacé clic o arrastrá el archivo PDF aquí'
+            }}
+          </span>
+          <span class="ext-dropzone__hint">Solo archivos PDF — Máximo 10 MB</span>
+        </div>
+      }
+
+      @if (fileTouched() && fileError()) {
+        <small id="error-external-form-file" class="ext-form-error">{{ fileError() }}</small>
+      }
+    </div>
+
+    <div class="ext-dialog-actions">
+      <button
+        id="btn-cancel-external-form"
+        type="button"
+        pButton
+        [text]="true"
+        severity="secondary"
+        class="p-button-text p-button-secondary"
+        [disabled]="isSubmittingForm()"
+        (click)="closeFormModal()"
+      >
+        <span pButtonLabel>Cancelar</span>
+      </button>
+
+      <button
+        id="btn-submit-external-form"
+        type="submit"
+        pButton
+        class="ext-dialog-btn-save"
+        [loading]="isSubmittingForm()"
+        [disabled]="isSubmittingForm()"
+      >
+        <i
+          [class]="isSubmittingForm() ? 'pi pi-spin pi-spinner' : 'pi pi-check'"
+          pButtonIcon
+          aria-hidden="true"
+        ></i>
+        <span pButtonLabel>{{ isEditMode() ? 'Guardar Cambios' : 'Guardar Documento' }}</span>
+      </button>
+    </div>
+  </form>
+</p-dialog>
+
+<!-- External PDF Viewer Dialog -->
+<p-dialog
+  id="dialog-external-pdf-viewer"
+  [visible]="isPdfViewerVisible()"
+  (visibleChange)="!$event && closePdfViewer()"
+  [modal]="true"
+  [maximizable]="true"
+  [style]="{ width: '90vw', 'max-width': '1100px', height: '85vh' }"
+  header="Visor de Documento Externo"
+  [closable]="true"
+  appendTo="body"
+  (onHide)="closePdfViewer()"
+>
+  @if (selectedDocument(); as doc) {
+    <div class="external-viewer-metadata">
+      <div class="external-viewer-metadata__grid">
+        <div class="external-viewer-metadata__item">
+          <span class="external-viewer-metadata__label">Título</span>
+          <span class="external-viewer-metadata__value">{{ doc.title }}</span>
+        </div>
+        <div class="external-viewer-metadata__item">
+          <span class="external-viewer-metadata__label">Proveedor</span>
+          <span class="external-viewer-metadata__value">{{ doc.provider }}</span>
+        </div>
+        <div class="external-viewer-metadata__item">
+          <span class="external-viewer-metadata__label">Proceso</span>
+          <span class="external-viewer-metadata__value">{{
+            getProcessLabel(doc.process_area)
+          }}</span>
+        </div>
+        <div class="external-viewer-metadata__item">
+          <span class="external-viewer-metadata__label">Cargado por</span>
+          <span class="external-viewer-metadata__value">{{ doc.uploader_name }}</span>
+        </div>
+        <div class="external-viewer-metadata__item">
+          <span class="external-viewer-metadata__label">Fecha de carga</span>
+          <span class="external-viewer-metadata__value">{{ formatDate(doc.created_at) }}</span>
+        </div>
+      </div>
+
+      <button
+        id="btn-viewer-download-external-doc"
+        type="button"
+        pButton
+        class="external-viewer-download-btn"
+        [loading]="downloadingDocId() === doc.id"
+        [disabled]="downloadingDocId() === doc.id"
+        (click)="downloadDocument(doc)"
+      >
+        <i
+          [class]="downloadingDocId() === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-download'"
+          aria-hidden="true"
+        ></i>
+        <span pButtonLabel>Descargar PDF</span>
+      </button>
+    </div>
+  }
+
+  @if (viewerPdfUrl()) {
+    <ngx-extended-pdf-viewer
+      [src]="viewerPdfUrl()!"
+      [textLayer]="true"
+      [showHandToolButton]="true"
+      [showPrintButton]="true"
+      [showDownloadButton]="false"
+      [showOpenFileButton]="false"
+      [showSecondaryToolbarButton]="false"
+      [showEditorButtons]="false"
+      [height]="'62vh'"
+    ></ngx-extended-pdf-viewer>
+  }
+</p-dialog>
