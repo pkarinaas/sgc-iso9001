@@ -2,12 +2,20 @@
 
 <section class="dashboard-container">
   <!-- Dashboard Header -->
-  <header class="dashboard-header mb-6">
+  <header class="dashboard-header mb-4">
     <h1 class="text-2xl font-bold text-gray-800 m-0">Dashboard</h1>
     <p class="text-sm text-gray-500 mt-1 m-0">
       Panel principal del Sistema de Gestión de la Calidad
     </p>
   </header>
+
+  <!-- Global Date Range Filter -->
+  <div class="mb-6">
+    <app-dashboard-date-filter
+      (dateRangeChange)="onDateRangeChange($event)"
+      (invalidStateChange)="onDateRangeInvalidChange($event)"
+    />
+  </div>
 
   <!-- Section: Analytics & Metrics - Admin Only -->
   @if (isAdmin) {
@@ -25,6 +33,30 @@
             <div class="flex flex-col items-center justify-center p-8 text-gray-400">
               <i class="pi pi-spin pi-spinner text-2xl mb-2 text-[#800020]"></i>
               <p class="text-sm text-gray-500 m-0">Cargando métricas...</p>
+            </div>
+          } @else if (!hasDocumentsData()) {
+            <div class="chart-empty-state" id="chart-empty-state">
+              <div class="chart-empty-state__icon" aria-hidden="true">
+                <i
+                  class="pi"
+                  [class.pi-calendar-times]="hasActiveDateFilter()"
+                  [class.pi-chart-pie]="!hasActiveDateFilter()"
+                ></i>
+              </div>
+              <h4 class="chart-empty-state__title">
+                {{
+                  hasActiveDateFilter()
+                    ? 'Sin documentos en el período seleccionado'
+                    : 'No hay documentos registrados'
+                }}
+              </h4>
+              <p class="chart-empty-state__helper">
+                {{
+                  hasActiveDateFilter()
+                    ? 'Ajustá el rango de fechas o limpiá el filtro para ver el historial completo.'
+                    : 'Los documentos cargados aparecerán distribuidos aquí según su estado.'
+                }}
+              </p>
             </div>
           } @else {
             <div class="chart-wrapper">
@@ -47,14 +79,25 @@
                 </h3>
               </div>
             </div>
-            <span class="adherence-badge" id="badge-adherence">
-              {{ adherencePercentage }}% de Adherencia
+            <span
+              class="adherence-badge"
+              [class.adherence-badge--neutral]="isAcknowledgementsFilteredEmpty()"
+              id="badge-adherence"
+            >
+              {{
+                isAcknowledgementsFilteredEmpty()
+                  ? 'Sin registros'
+                  : adherencePercentage + '% de Adherencia'
+              }}
             </span>
           </div>
 
           <!-- Progress Bar -->
           <div class="adherence-progress-wrapper my-3">
-            <p-progressbar [value]="adherencePercentage" [showValue]="false"></p-progressbar>
+            <p-progressbar
+              [value]="isAcknowledgementsFilteredEmpty() ? 0 : adherencePercentage"
+              [showValue]="false"
+            ></p-progressbar>
           </div>
 
           <!-- Text Breakdown -->
@@ -76,7 +119,11 @@
               }}
             </span>
             <span class="text-gray-600 font-semibold" id="text-breakdown-adherence">
-              {{ adherencePercentage }}% de Adherencia
+              {{
+                isAcknowledgementsFilteredEmpty()
+                  ? '0% de Adherencia'
+                  : adherencePercentage + '% de Adherencia'
+              }}
             </span>
           </div>
         </div>
@@ -93,11 +140,19 @@
 
         @if (pendingDetails.length === 0) {
           <div class="empty-state py-4" id="traceability-empty-state">
-            <i class="pi pi-check-circle text-2xl text-emerald-600 mb-1"></i>
-            <h4 class="text-sm font-semibold text-gray-800 m-0">¡Todo al día!</h4>
-            <p class="text-xs text-gray-500 m-0 mt-1">
-              No hay usuarios con lecturas pendientes en los documentos aprobados.
-            </p>
+            @if (isAcknowledgementsFilteredEmpty()) {
+              <i class="pi pi-calendar-times text-2xl text-slate-400 mb-1" aria-hidden="true"></i>
+              <h4 class="text-sm font-semibold text-gray-800 m-0">Sin registros en el período</h4>
+              <p class="text-xs text-gray-500 m-0 mt-1">
+                No hay registros de lectura en el período seleccionado.
+              </p>
+            } @else {
+              <i class="pi pi-check-circle text-2xl text-emerald-600 mb-1" aria-hidden="true"></i>
+              <h4 class="text-sm font-semibold text-gray-800 m-0">¡Todo al día!</h4>
+              <p class="text-xs text-gray-500 m-0 mt-1">
+                ¡Todas las lecturas requeridas están al día!
+              </p>
+            }
           </div>
         } @else {
           <p-table [value]="pendingDetails" class="traceability-table" id="traceability-table">

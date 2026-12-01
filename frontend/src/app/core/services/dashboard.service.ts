@@ -2,7 +2,7 @@ import { inject, Injectable } from '@angular/core';
 import { supabase } from '../supabase/supabase.client';
 import { DocumentService } from './document.service';
 import type { Document, DocumentAcknowledgement } from '../models/document.model';
-import type { DashboardMetrics } from '../models/dashboard.model';
+import type { DashboardDateRange, DashboardMetrics } from '../models/dashboard.model';
 
 /**
  * DashboardService provides data aggregation and analytics for the dashboard view.
@@ -15,14 +15,19 @@ export class DashboardService {
   readonly supabase = supabase;
 
   /**
-   * Fetches aggregated metrics for the admin dashboard via the get_dashboard_metrics RPC.
+   * Fetches aggregated metrics for the admin dashboard via the get_dashboard_metrics RPC,
+   * optionally constrained by inclusive start/end date bounds normalized to local day boundaries.
    *
+   * @param dateRange - Optional start and end dates; null/omitted returns full historical metrics.
    * @returns Aggregated metrics payload containing documentsByStatus, totalCompleted,
    *          totalPending, adherencePercentage, and pendingDetails.
    * @throws Error if the RPC execution fails.
    */
-  async getDashboardMetrics(): Promise<DashboardMetrics> {
-    const { data, error } = await this.supabase.rpc('get_dashboard_metrics');
+  async getDashboardMetrics(dateRange?: DashboardDateRange | null): Promise<DashboardMetrics> {
+    const { data, error } = await this.supabase.rpc('get_dashboard_metrics', {
+      p_start_date: this.toDayBoundaryIso(dateRange?.startDate, false),
+      p_end_date: this.toDayBoundaryIso(dateRange?.endDate, true),
+    });
 
     if (error) {
       console.error('Error fetching dashboard metrics via RPC:', error);
@@ -30,6 +35,21 @@ export class DashboardService {
     }
 
     return data as DashboardMetrics;
+  }
+
+  private toDayBoundaryIso(date: Date | null | undefined, endOfDay: boolean): string | null {
+    if (!(date instanceof Date) || Number.isNaN(date.getTime())) {
+      return null;
+    }
+    return new Date(
+      date.getFullYear(),
+      date.getMonth(),
+      date.getDate(),
+      endOfDay ? 23 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 59 : 0,
+      endOfDay ? 999 : 0,
+    ).toISOString();
   }
 
   /**

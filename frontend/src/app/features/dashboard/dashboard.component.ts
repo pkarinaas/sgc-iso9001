@@ -2,6 +2,7 @@ import {
   AfterViewInit,
   ChangeDetectorRef,
   Component,
+  computed,
   ElementRef,
   EventEmitter,
   HostListener,
@@ -25,6 +26,7 @@ import { MessageService } from 'primeng/api';
 import { ProgressBar } from 'primeng/progressbar';
 import { Chart, type ChartData, type ChartOptions } from 'chart.js/auto';
 import { PdfViewerComponent } from '../../shared/components/pdf-viewer/pdf-viewer.component';
+import { DashboardDateFilterComponent } from './dashboard-date-filter/dashboard-date-filter.component';
 import { AuthService } from '../../core/services/auth.service';
 import { DocumentService } from '../../core/services/document.service';
 import { DashboardService } from '../../core/services/dashboard.service';
@@ -36,7 +38,11 @@ import {
   resolveUserProcesses,
   type User,
 } from '../../core/models/user.model';
-import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/dashboard.model';
+import type {
+  DashboardDateRange,
+  DashboardMetrics,
+  PendingDocumentDetail,
+} from '../../core/models/dashboard.model';
 
 /**
  * DashboardComponent displays pending mandatory reading documents for the
@@ -62,6 +68,7 @@ import type { DashboardMetrics, PendingDocumentDetail } from '../../core/models/
     ToastModule,
     ProgressBar,
     PdfViewerComponent,
+    DashboardDateFilterComponent,
   ],
 })
 export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
@@ -87,6 +94,45 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Loading state for admin metrics. */
   readonly isLoadingMetrics = signal<boolean>(false);
 
+  /** Selected dashboard date range filter applied across analytics widgets. */
+  readonly dateRange = signal<DashboardDateRange>({ startDate: null, endDate: null });
+
+  /** Whether a start or end date filter bound is currently active. */
+  readonly hasActiveDateFilter = computed<boolean>(
+    () => this.dateRange().startDate !== null || this.dateRange().endDate !== null,
+  );
+
+  /** Whether the child date filter currently holds an invalid range. */
+  readonly isDateRangeInvalid = signal<boolean>(false);
+
+  /** Total document count across all lifecycle statuses in the current metrics payload. */
+  readonly documentsTotalCount = signal<number>(0);
+
+  /** Reactive completed acknowledgement count used to compute empty-state flags. */
+  readonly completedCountSignal = signal<number>(0);
+
+  /** Reactive pending acknowledgement count used to compute empty-state flags. */
+  readonly pendingCountSignal = signal<number>(0);
+
+  /** Whether any documents exist for the active filter range. */
+  readonly hasDocumentsData = computed<boolean>(() => this.documentsTotalCount() > 0);
+
+  /** Whether any reading acknowledgement obligations exist for the active filter range. */
+  readonly hasAcknowledgementsData = computed<boolean>(
+    () => this.completedCountSignal() + this.pendingCountSignal() > 0,
+  );
+
+  /** Whether an active date filter produced zero documents and zero reading obligations. */
+  readonly isFilteredEmptyState = computed<boolean>(
+    () =>
+      this.hasActiveDateFilter() && !this.hasDocumentsData() && !this.hasAcknowledgementsData(),
+  );
+
+  /** Whether an active date filter produced zero reading acknowledgement records. */
+  readonly isAcknowledgementsFilteredEmpty = computed<boolean>(
+    () => this.hasActiveDateFilter() && !this.hasAcknowledgementsData(),
+  );
+
   // Analytics State
 
   /** Canvas reference for rendering the documents by status doughnut chart. */
@@ -94,6 +140,12 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
 
   /** Native Chart.js instance. */
   private chartInstance: Chart | null = null;
+
+  /** Monotonic sequence counter used to ignore stale async metrics responses. */
+  private metricsRequestId = 0;
+
+  /** Lifecycle guard preventing state mutations or Chart.js updates after destroy. */
+  private isDestroyed = false;
 
   /** Total count of document reading acknowledgements across the system. */
   totalAcknowledgements = 0;
@@ -201,6 +253,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.isDestroyed = true;
     this.destroyChart();
   }
 
@@ -235,7 +288,7 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       }
 
       if (this.isAdmin) {
-        await this.loadMetrics();
+        await this.loadMetrics(this.dateRange());
       }
     } catch (error) {
       console.error('Error loading pending reading documents:', error);
@@ -246,33 +299,66 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   }
 
   /**
-   * Fetches aggregated metrics from DashboardService and maps them to Chart.js format.
-   * Only relevant for Administrator users.
+   * Fetches aggregated metrics from DashboardService for the given date range and maps them to Chart.js format.
+   * Only relevant for Administrator users; stale responses from superseded requests are ignored.
+   *
+   * @param range - Optional date range filter; defaults to the active dateRange signal.
    */
-  async loadMetrics(): Promise<void> {
+  async loadMetrics(range: DashboardDateRange = this.dateRange()): Promise<void> {
+    const requestId = ++this.metricsRequestId;
+    this.destroyChart();
     this.isLoadingMetrics.set(true);
+
     try {
-      const metrics: DashboardMetrics = await this.dashboardService.getDashboardMetrics();
+      const metrics: DashboardMetrics = await this.dashboardService.getDashboardMetrics(range);
+      if (requestId !== this.metricsRequestId || this.isDestroyed) {
+        return;
+      }
+
       if (metrics) {
-        this.totalCompleted =
+        const rawCompleted =
           metrics.totalCompleted ?? metrics.total_completed ?? metrics.totalAcknowledgements ?? 0;
-        this.totalPending = metrics.totalPending ?? metrics.total_pending ?? 0;
-        this.adherencePercentage = metrics.adherencePercentage ?? metrics.adherence_percentage ?? 0;
+        const rawPending = metrics.totalPending ?? metrics.total_pending ?? 0;
+        const rawAdherence = metrics.adherencePercentage ?? metrics.adherence_percentage ?? 0;
+
+        const safeCompleted = Number.isFinite(rawCompleted) ? rawCompleted : 0;
+        const safePending = Number.isFinite(rawPending) ? rawPending : 0;
+        const safeAdherence =
+          this.hasActiveDateFilter() && safeCompleted + safePending === 0
+            ? 0
+            : Number.isFinite(rawAdherence)
+              ? rawAdherence
+              : 0;
+
+        this.totalCompleted = safeCompleted;
+        this.totalPending = safePending;
+        this.adherencePercentage = safeAdherence;
         this.pendingDetails = metrics.pendingDetails ?? metrics.pending_details ?? [];
-        this.totalAcknowledgements = this.totalCompleted;
+        this.totalAcknowledgements = safeCompleted;
+
+        this.completedCountSignal.set(safeCompleted);
+        this.pendingCountSignal.set(safePending);
 
         const byStatus = metrics.documentsByStatus ?? metrics.documents_by_status ?? {};
         this.setupChartData(byStatus);
-
-        this.cdr.detectChanges();
-        this.initOrUpdateChart();
+      } else {
+        this.resetAnalyticsMetrics();
       }
     } catch (error) {
-      console.error('Error loading dashboard metrics:', error);
+      if (requestId === this.metricsRequestId && !this.isDestroyed) {
+        console.error('Error loading dashboard metrics:', error);
+      }
     } finally {
-      this.isLoadingMetrics.set(false);
-      this.cdr.markForCheck();
-      setTimeout(() => this.initOrUpdateChart(), 0);
+      if (requestId === this.metricsRequestId && !this.isDestroyed) {
+        this.isLoadingMetrics.set(false);
+        this.cdr.detectChanges();
+        this.initOrUpdateChart();
+        setTimeout(() => {
+          if (!this.isDestroyed && requestId === this.metricsRequestId && !this.chartInstance) {
+            this.initOrUpdateChart();
+          }
+        }, 0);
+      }
     }
   }
 
@@ -280,7 +366,14 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
    * Instantiates or re-renders the native Chart.js doughnut chart on the canvas element.
    */
   initOrUpdateChart(): void {
-    if (!this.chartRef?.nativeElement || !this.chartData) {
+    const datasetValues = this.chartData?.datasets?.[0]?.data ?? [];
+    const datasetTotal = datasetValues.reduce(
+      (sum, value) => sum + (Number.isFinite(value) ? value : 0),
+      0,
+    );
+
+    if (!this.chartRef?.nativeElement || !this.chartData || datasetTotal <= 0) {
+      this.destroyChart();
       return;
     }
 
@@ -312,6 +405,18 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       this.chartInstance.destroy();
       this.chartInstance = null;
     }
+  }
+
+  private resetAnalyticsMetrics(): void {
+    this.totalCompleted = 0;
+    this.totalPending = 0;
+    this.adherencePercentage = 0;
+    this.totalAcknowledgements = 0;
+    this.pendingDetails = [];
+    this.chartData = null;
+    this.documentsTotalCount.set(0);
+    this.completedCountSignal.set(0);
+    this.pendingCountSignal.set(0);
   }
 
   /**
@@ -382,7 +487,12 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     };
 
     const labels = orderedStatuses.map((status) => statusLabels[status]);
-    const data = orderedStatuses.map((status) => documentsByStatus[status] ?? 0);
+    const data = orderedStatuses.map((status) => {
+      const value = documentsByStatus[status] ?? 0;
+      return Number.isFinite(value) ? value : 0;
+    });
+    const totalDocuments = data.reduce((sum, count) => sum + count, 0);
+    this.documentsTotalCount.set(totalDocuments);
     const backgroundColor = orderedStatuses.map((status) => statusColors[status]);
 
     this.chartData = {
@@ -549,6 +659,49 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     this.acknowledgementChecked = false;
     this.requiresAcknowledgement = false;
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Updates the reactive dashboard date range state when a valid range is emitted
+   * and triggers a synchronized Admin metrics reload when the range actually changes.
+   *
+   * @param range - Validated start and end date boundaries.
+   */
+  onDateRangeChange(range: DashboardDateRange): void {
+    if (
+      range.startDate !== null &&
+      range.endDate !== null &&
+      range.startDate.getTime() > range.endDate.getTime()
+    ) {
+      this.isDateRangeInvalid.set(true);
+      return;
+    }
+
+    const current = this.dateRange();
+    const isSameRange =
+      (current.startDate?.getTime() ?? null) === (range.startDate?.getTime() ?? null) &&
+      (current.endDate?.getTime() ?? null) === (range.endDate?.getTime() ?? null);
+
+    if (isSameRange) {
+      this.isDateRangeInvalid.set(false);
+      return;
+    }
+
+    this.isDateRangeInvalid.set(false);
+    this.dateRange.set(range);
+
+    if (this.isAdmin) {
+      void this.loadMetrics(range);
+    }
+  }
+
+  /**
+   * Tracks whether the dashboard date filter currently reports an invalid range.
+   *
+   * @param invalid - True when startDate is after endDate.
+   */
+  onDateRangeInvalidChange(invalid: boolean): void {
+    this.isDateRangeInvalid.set(invalid);
   }
 
   // Security event listeners for ISO 9001 compliance

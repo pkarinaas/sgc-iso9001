@@ -73,6 +73,12 @@
   white-space: nowrap;
 }
 
+.adherence-badge--neutral {
+  background-color: #f1f5f9;
+  color: #64748b;
+  border-color: #e2e8f0;
+}
+
 .adherence-progress-wrapper {
   margin: 1.25rem 0;
 }
@@ -119,6 +125,47 @@
   position: relative;
   height: 280px;
   width: 100%;
+}
+
+.chart-empty-state {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  min-height: 280px;
+  padding: 1.5rem;
+  background-color: #f8fafc;
+  border: 1px dashed #e2e8f0;
+  border-radius: 0.75rem;
+}
+
+.chart-empty-state__icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  height: 48px;
+  border-radius: 12px;
+  background-color: #fff1f2;
+  color: #881337;
+  font-size: 1.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.chart-empty-state__title {
+  font-size: 0.95rem;
+  font-weight: 600;
+  color: #334155;
+  margin: 0 0 0.35rem 0;
+}
+
+.chart-empty-state__helper {
+  font-size: 0.85rem;
+  color: #64748b;
+  max-width: 280px;
+  margin: 0;
+  line-height: 1.45;
 }
 
 .dashboard-card {
