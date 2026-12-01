@@ -105,6 +105,34 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
   /** Whether the child date filter currently holds an invalid range. */
   readonly isDateRangeInvalid = signal<boolean>(false);
 
+  /** Total document count across all lifecycle statuses in the current metrics payload. */
+  readonly documentsTotalCount = signal<number>(0);
+
+  /** Reactive completed acknowledgement count used to compute empty-state flags. */
+  readonly completedCountSignal = signal<number>(0);
+
+  /** Reactive pending acknowledgement count used to compute empty-state flags. */
+  readonly pendingCountSignal = signal<number>(0);
+
+  /** Whether any documents exist for the active filter range. */
+  readonly hasDocumentsData = computed<boolean>(() => this.documentsTotalCount() > 0);
+
+  /** Whether any reading acknowledgement obligations exist for the active filter range. */
+  readonly hasAcknowledgementsData = computed<boolean>(
+    () => this.completedCountSignal() + this.pendingCountSignal() > 0,
+  );
+
+  /** Whether an active date filter produced zero documents and zero reading obligations. */
+  readonly isFilteredEmptyState = computed<boolean>(
+    () =>
+      this.hasActiveDateFilter() && !this.hasDocumentsData() && !this.hasAcknowledgementsData(),
+  );
+
+  /** Whether an active date filter produced zero reading acknowledgement records. */
+  readonly isAcknowledgementsFilteredEmpty = computed<boolean>(
+    () => this.hasActiveDateFilter() && !this.hasAcknowledgementsData(),
+  );
+
   // Analytics State
 
   /** Canvas reference for rendering the documents by status doughnut chart. */
@@ -288,15 +316,33 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       }
 
       if (metrics) {
-        this.totalCompleted =
+        const rawCompleted =
           metrics.totalCompleted ?? metrics.total_completed ?? metrics.totalAcknowledgements ?? 0;
-        this.totalPending = metrics.totalPending ?? metrics.total_pending ?? 0;
-        this.adherencePercentage = metrics.adherencePercentage ?? metrics.adherence_percentage ?? 0;
+        const rawPending = metrics.totalPending ?? metrics.total_pending ?? 0;
+        const rawAdherence = metrics.adherencePercentage ?? metrics.adherence_percentage ?? 0;
+
+        const safeCompleted = Number.isFinite(rawCompleted) ? rawCompleted : 0;
+        const safePending = Number.isFinite(rawPending) ? rawPending : 0;
+        const safeAdherence =
+          this.hasActiveDateFilter() && safeCompleted + safePending === 0
+            ? 0
+            : Number.isFinite(rawAdherence)
+              ? rawAdherence
+              : 0;
+
+        this.totalCompleted = safeCompleted;
+        this.totalPending = safePending;
+        this.adherencePercentage = safeAdherence;
         this.pendingDetails = metrics.pendingDetails ?? metrics.pending_details ?? [];
-        this.totalAcknowledgements = this.totalCompleted;
+        this.totalAcknowledgements = safeCompleted;
+
+        this.completedCountSignal.set(safeCompleted);
+        this.pendingCountSignal.set(safePending);
 
         const byStatus = metrics.documentsByStatus ?? metrics.documents_by_status ?? {};
         this.setupChartData(byStatus);
+      } else {
+        this.resetAnalyticsMetrics();
       }
     } catch (error) {
       if (requestId === this.metricsRequestId && !this.isDestroyed) {
@@ -320,7 +366,14 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
    * Instantiates or re-renders the native Chart.js doughnut chart on the canvas element.
    */
   initOrUpdateChart(): void {
-    if (!this.chartRef?.nativeElement || !this.chartData) {
+    const datasetValues = this.chartData?.datasets?.[0]?.data ?? [];
+    const datasetTotal = datasetValues.reduce(
+      (sum, value) => sum + (Number.isFinite(value) ? value : 0),
+      0,
+    );
+
+    if (!this.chartRef?.nativeElement || !this.chartData || datasetTotal <= 0) {
+      this.destroyChart();
       return;
     }
 
@@ -352,6 +405,18 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
       this.chartInstance.destroy();
       this.chartInstance = null;
     }
+  }
+
+  private resetAnalyticsMetrics(): void {
+    this.totalCompleted = 0;
+    this.totalPending = 0;
+    this.adherencePercentage = 0;
+    this.totalAcknowledgements = 0;
+    this.pendingDetails = [];
+    this.chartData = null;
+    this.documentsTotalCount.set(0);
+    this.completedCountSignal.set(0);
+    this.pendingCountSignal.set(0);
   }
 
   /**
@@ -422,7 +487,12 @@ export class DashboardComponent implements OnInit, AfterViewInit, OnDestroy {
     };
 
     const labels = orderedStatuses.map((status) => statusLabels[status]);
-    const data = orderedStatuses.map((status) => documentsByStatus[status] ?? 0);
+    const data = orderedStatuses.map((status) => {
+      const value = documentsByStatus[status] ?? 0;
+      return Number.isFinite(value) ? value : 0;
+    });
+    const totalDocuments = data.reduce((sum, count) => sum + count, 0);
+    this.documentsTotalCount.set(totalDocuments);
     const backgroundColor = orderedStatuses.map((status) => statusColors[status]);
 
     this.chartData = {

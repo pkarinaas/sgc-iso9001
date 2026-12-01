@@ -936,5 +936,218 @@ describe('DashboardComponent', () => {
       expect(component.totalCompleted).toBe(99);
       expect(component.totalPending).toBe(1);
     });
+
+    it('should update KPIs and charts for all presets and custom Desde/Hasta while preserving data on invalid range', async () => {
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      mockDashboardService.getDashboardMetrics.mockClear();
+
+      const presets: {
+        id: string;
+        completed: number;
+        pending: number;
+        adherence: number;
+        docs: Record<string, number>;
+      }[] = [
+        {
+          id: '#btn-preset-LAST_30_DAYS',
+          completed: 4,
+          pending: 1,
+          adherence: 80,
+          docs: { DRAFT: 1, REVIEWED: 1, APPROVED: 2, OBSOLETE: 0, DISCONTINUED: 0 },
+        },
+        {
+          id: '#btn-preset-LAST_QUARTER',
+          completed: 8,
+          pending: 2,
+          adherence: 80,
+          docs: { DRAFT: 2, REVIEWED: 1, APPROVED: 5, OBSOLETE: 1, DISCONTINUED: 0 },
+        },
+        {
+          id: '#btn-preset-CURRENT_YEAR',
+          completed: 12,
+          pending: 3,
+          adherence: 80,
+          docs: { DRAFT: 3, REVIEWED: 2, APPROVED: 7, OBSOLETE: 1, DISCONTINUED: 1 },
+        },
+      ];
+
+      const host = fixture.nativeElement as HTMLElement;
+
+      for (const preset of presets) {
+        mockDashboardService.getDashboardMetrics.mockResolvedValueOnce({
+          ...mockMetrics,
+          documentsByStatus: preset.docs,
+          totalCompleted: preset.completed,
+          totalPending: preset.pending,
+          adherencePercentage: preset.adherence,
+        });
+
+        (host.querySelector(preset.id) as HTMLButtonElement).click();
+        await Promise.resolve();
+        await Promise.resolve();
+        fixture.detectChanges();
+
+        expect(component.totalCompleted).toBe(preset.completed);
+        expect(component.totalPending).toBe(preset.pending);
+        expect(host.querySelector('#total-ack-count')?.textContent?.trim()).toBe(
+          String(preset.completed),
+        );
+        expect(component.chartData?.datasets[0].data).toEqual([
+          preset.docs['DRAFT'],
+          preset.docs['REVIEWED'],
+          preset.docs['APPROVED'],
+          preset.docs['OBSOLETE'],
+          preset.docs['DISCONTINUED'],
+        ]);
+      }
+
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(3);
+
+      // Custom valid range via filter component methods
+      const filterDebug = fixture.debugElement.query(By.directive(DashboardDateFilterComponent));
+      const filterComponent = filterDebug.componentInstance as DashboardDateFilterComponent;
+
+      const customRangeMetrics = {
+        ...mockMetrics,
+        documentsByStatus: { DRAFT: 0, REVIEWED: 1, APPROVED: 3, OBSOLETE: 0, DISCONTINUED: 0 },
+        totalCompleted: 5,
+        totalPending: 0,
+        adherencePercentage: 100,
+        pendingDetails: [],
+      };
+
+      mockDashboardService.getDashboardMetrics
+        .mockResolvedValueOnce({ ...mockMetrics })
+        .mockResolvedValueOnce(customRangeMetrics);
+
+      filterComponent.onStartDateChange(new Date(2025, 4, 1));
+      await Promise.resolve();
+      filterComponent.onEndDateChange(new Date(2025, 4, 31));
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(5);
+      expect(component.totalCompleted).toBe(5);
+      expect(component.adherencePercentage).toBe(100);
+
+      // Invalid custom range (Desde > Hasta): must show Spanish warning and preserve current metrics/chart intact
+      filterComponent.onStartDateChange(new Date(2025, 5, 15));
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.isDateRangeInvalid()).toBe(true);
+      expect(host.querySelector('#dashboard-date-filter-error')?.textContent).toContain(
+        'La fecha "Desde" no puede ser posterior a la fecha "Hasta".',
+      );
+      expect(mockDashboardService.getDashboardMetrics).toHaveBeenCalledTimes(5);
+      expect(component.totalCompleted).toBe(5);
+      expect(component.chartData?.datasets[0].data).toEqual([0, 1, 3, 0, 0]);
+    });
+
+    it('should render Spanish empty states for zero-record filtered ranges and restore charts on Limpiar without errors', async () => {
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(host.querySelector('canvas#dashboard-chart-canvas')).not.toBeNull();
+      expect(host.querySelector('#chart-empty-state')).toBeNull();
+
+      mockChartDestroy.mockClear();
+      mockDashboardService.getDashboardMetrics.mockResolvedValueOnce({
+        documentsByStatus: {},
+        totalCompleted: 0,
+        totalPending: 0,
+        adherencePercentage: 0,
+        pendingDetails: [],
+        totalAcknowledgements: 0,
+      });
+
+      (host.querySelector('#btn-preset-LAST_30_DAYS') as HTMLButtonElement).click();
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(mockChartDestroy).toHaveBeenCalled();
+      expect(component.hasDocumentsData()).toBe(false);
+      expect(component.hasAcknowledgementsData()).toBe(false);
+      expect(component.isFilteredEmptyState()).toBe(true);
+      expect(host.querySelector('canvas#dashboard-chart-canvas')).toBeNull();
+
+      const chartEmptyState = host.querySelector('#chart-empty-state');
+      expect(chartEmptyState).not.toBeNull();
+      expect(chartEmptyState?.textContent).toContain('Sin documentos en el período seleccionado');
+      expect(chartEmptyState?.textContent).toContain(
+        'Ajustá el rango de fechas o limpiá el filtro para ver el historial completo.',
+      );
+
+      const adherenceBadge = host.querySelector('#badge-adherence');
+      expect(host.querySelector('#total-ack-count')?.textContent?.trim()).toBe('0');
+      expect(adherenceBadge?.classList.contains('adherence-badge--neutral')).toBe(true);
+      expect(adherenceBadge?.textContent?.trim()).toBe('Sin registros');
+      expect(host.querySelector('#text-breakdown-adherence')?.textContent?.trim()).toBe(
+        '0% de Adherencia',
+      );
+      expect(host.querySelector('#traceability-empty-state')?.textContent).toContain(
+        'No hay registros de lectura en el período seleccionado.',
+      );
+
+      // Click Limpiar to recover populated state and re-mount chart preserving hidden slices
+      mockChartToggleDataVisibility.mockClear();
+      mockDashboardService.getDashboardMetrics.mockResolvedValueOnce({ ...mockMetrics });
+
+      (host.querySelector('#btn-clear-date-filter') as HTMLButtonElement).click();
+      await Promise.resolve();
+      await Promise.resolve();
+      fixture.detectChanges();
+
+      expect(component.hasActiveDateFilter()).toBe(false);
+      expect(component.hasDocumentsData()).toBe(true);
+      expect(component.isFilteredEmptyState()).toBe(false);
+      expect(host.querySelector('#chart-empty-state')).toBeNull();
+      expect(host.querySelector('canvas#dashboard-chart-canvas')).not.toBeNull();
+      expect(host.querySelector('#badge-adherence')?.classList.contains('adherence-badge--neutral')).toBe(
+        false,
+      );
+      expect(host.querySelector('#badge-adherence')?.textContent?.trim()).toBe('82.35% de Adherencia');
+      expect(host.querySelector('#total-ack-count')?.textContent?.trim()).toBe('14');
+      expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(3);
+      expect(mockChartToggleDataVisibility).toHaveBeenCalledWith(4);
+    });
+
+    it('should distinguish unfiltered empty state messaging from filtered empty state', async () => {
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      mockDashboardService.getDashboardMetrics.mockResolvedValueOnce({
+        documentsByStatus: {},
+        totalCompleted: 0,
+        totalPending: 0,
+        adherencePercentage: 100,
+        pendingDetails: [],
+        totalAcknowledgements: 0,
+      });
+
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      const host = fixture.nativeElement as HTMLElement;
+      expect(component.hasActiveDateFilter()).toBe(false);
+      expect(component.isAcknowledgementsFilteredEmpty()).toBe(false);
+      expect(host.querySelector('#chart-empty-state')?.textContent).toContain(
+        'No hay documentos registrados',
+      );
+      expect(host.querySelector('#badge-adherence')?.classList.contains('adherence-badge--neutral')).toBe(
+        false,
+      );
+      expect(host.querySelector('#badge-adherence')?.textContent?.trim()).toBe(
+        '100% de Adherencia',
+      );
+      expect(host.querySelector('#traceability-empty-state')?.textContent).toContain(
+        '¡Todas las lecturas requeridas están al día!',
+      );
+    });
   });
 });

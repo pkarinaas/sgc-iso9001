@@ -138,6 +138,23 @@ describe('DashboardService', () => {
       });
     });
 
+    it('should fallback safely to null bounds when provided invalid Date instances', async () => {
+      const rpcSpy = vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
+        data: mockMetrics,
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      await service.getDashboardMetrics({
+        startDate: new Date('invalid'),
+        endDate: new Date('invalid'),
+      });
+
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: null,
+      });
+    });
+
     it('should throw an error when supabase.rpc returns an error object', async () => {
       vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
         data: null,
