@@ -152,4 +152,16 @@ describe('LoginComponent', () => {
       replaceUrl: true,
     });
   });
+
+  it('should render the "Olvidé mi contraseña" link pointing to /forgot-password', async () => {
+    await setupComponent();
+
+    const forgotLink = fixture.nativeElement.querySelector(
+      '#login-forgot-password-link',
+    ) as HTMLAnchorElement | null;
+
+    expect(forgotLink).toBeTruthy();
+    expect(forgotLink?.textContent?.trim()).toBe('Olvidé mi contraseña');
+    expect(forgotLink?.getAttribute('href')).toBe('/forgot-password');
+  });
 });
