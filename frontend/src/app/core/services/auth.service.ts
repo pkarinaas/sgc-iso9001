@@ -2,6 +2,7 @@ import { inject, signal, computed, Injectable } from '@angular/core';
 import { Router } from '@angular/router';
 import type { Session, AuthError } from '@supabase/supabase-js';
 import { initialAuthUrl, parseAuthUrlState, supabase } from '../supabase/supabase.client';
+import { CURRENT_TERMS_VERSION } from '../../shared/constants/terms-and-privacy.constants';
 import {
   extractRoleNames,
   type Role,
@@ -31,6 +32,9 @@ export const PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE =
 
 export const PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE =
   'No pudimos actualizar tu contraseña en este momento. Intentá nuevamente.';
+
+export const TERMS_ACCEPTANCE_ERROR_MESSAGE =
+  'No se pudo registrar la aceptación de los Términos y Condiciones. Intentá nuevamente.';
 
 export interface SignInResult {
   session: Session | null;
@@ -102,6 +106,33 @@ export class AuthService {
 
   /** Backwards-compatible alias for `isPasswordRecoverySession`. */
   readonly isPasswordRecovery = this._isPasswordRecoverySession.asReadonly();
+
+  /** Server-side UTC timestamp when the authenticated user accepted the active Terms & Conditions. */
+  readonly termsAcceptedAt = computed<string | null>(
+    () => this._currentUser()?.terms_accepted_at ?? null,
+  );
+
+  /** Version identifier of the Terms & Conditions accepted by the authenticated user. */
+  readonly termsAcceptedVersion = computed<string | null>(
+    () => this._currentUser()?.terms_version ?? null,
+  );
+
+  /**
+   * Indicates whether the current authenticated active user must accept the latest
+   * Terms & Conditions and Privacy Policy before operating the system.
+   */
+  readonly requiresTermsAcceptance = computed<boolean>(() => {
+    if (!this.isAuthenticated() || this._isPasswordRecoverySession()) {
+      return false;
+    }
+
+    const user = this._currentUser();
+    if (!user || user.is_active !== true) {
+      return false;
+    }
+
+    return !user.terms_accepted_at || user.terms_version !== CURRENT_TERMS_VERSION;
+  });
 
   /**
    * Promise that resolves once the initial `getSession()` call completes.
@@ -325,7 +356,9 @@ export class AuthService {
       const [userResult, userRoles] = await Promise.all([
         supabase
           .from('users')
-          .select('id, email, full_name, role_id, is_active, created_at, assigned_processes')
+          .select(
+            'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version',
+          )
           .eq('id', session.user.id)
           .single(),
         this.fetchUserRolesRelations(session.user.id),
@@ -600,6 +633,42 @@ export class AuthService {
       }
 
       throw new Error(PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE, { cause: err });
+    }
+  }
+
+  /**
+   * Persists the authenticated user's acceptance of `CURRENT_TERMS_VERSION`
+   * via the hardened `accept_terms_and_conditions` RPC and updates the in-memory
+   * user profile Signal immediately so the blocking modal clears without reload.
+   */
+  async acceptTermsAndConditions(): Promise<void> {
+    try {
+      const { data, error } = await supabase.rpc('accept_terms_and_conditions', {
+        p_version: CURRENT_TERMS_VERSION,
+      });
+
+      if (error) {
+        throw new Error(TERMS_ACCEPTANCE_ERROR_MESSAGE);
+      }
+
+      const payload = data as { terms_accepted_at?: string; terms_version?: string } | null;
+      const acceptedAt = payload?.terms_accepted_at ?? new Date().toISOString();
+      const acceptedVersion = payload?.terms_version ?? CURRENT_TERMS_VERSION;
+
+      this._currentUser.update((user) =>
+        user
+          ? {
+              ...user,
+              terms_accepted_at: acceptedAt,
+              terms_version: acceptedVersion,
+            }
+          : user,
+      );
+    } catch (err) {
+      if (err instanceof Error && err.message === TERMS_ACCEPTANCE_ERROR_MESSAGE) {
+        throw err;
+      }
+      throw new Error(TERMS_ACCEPTANCE_ERROR_MESSAGE, { cause: err });
     }
   }
 

@@ -2,7 +2,7 @@ import { TestBed, ComponentFixture } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { BehaviorSubject } from 'rxjs';
-import { describe, it, expect, vi, beforeEach } from 'vitest';
+import { afterEach, describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { AppLayoutComponent } from './app-layout.component';
 import { AuthService } from '../../services/auth.service';
@@ -14,10 +14,12 @@ describe('AppLayoutComponent', () => {
   let component: AppLayoutComponent;
   let authServiceMock: {
     signOut: ReturnType<typeof vi.fn>;
+    acceptTermsAndConditions: ReturnType<typeof vi.fn>;
     getCurrentUserProfile: ReturnType<typeof vi.fn>;
     getUserRoles: ReturnType<typeof vi.fn>;
     getUserRole: ReturnType<typeof vi.fn>;
     hasRole: ReturnType<typeof vi.fn>;
+    requiresTermsAcceptance: ReturnType<typeof signal<boolean>>;
     userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
     currentUser: ReturnType<typeof signal<Partial<User> | null>>;
@@ -34,11 +36,16 @@ describe('AppLayoutComponent', () => {
     warningSubject = new BehaviorSubject<boolean>(false);
 
     const userRolesSignal = signal<string[]>(['ADMIN']);
+    const requiresTermsSignal = signal<boolean>(false);
     authServiceMock = {
       signOut: vi.fn().mockResolvedValue(undefined),
+      acceptTermsAndConditions: vi.fn().mockImplementation(async () => {
+        requiresTermsSignal.set(false);
+      }),
       getUserRoles: vi.fn().mockResolvedValue(['ADMIN']),
       getUserRole: vi.fn().mockResolvedValue('ADMIN'),
       hasRole: vi.fn((role: string) => userRolesSignal().includes(role.toUpperCase())),
+      requiresTermsAcceptance: requiresTermsSignal,
       getCurrentUserProfile: vi.fn().mockResolvedValue({
         id: 'usr-123',
         full_name: 'Juan Pérez',
@@ -87,6 +94,10 @@ describe('AppLayoutComponent', () => {
     fixture = TestBed.createComponent(AppLayoutComponent);
     component = fixture.componentInstance;
     fixture.detectChanges();
+  });
+
+  afterEach(() => {
+    fixture?.destroy();
   });
 
   // Test 1: Verify component renders properly and brand text "SGC-ISO9001" exists in DOM
@@ -303,6 +314,47 @@ describe('AppLayoutComponent', () => {
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/reportes"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/users"]')).toBeNull();
       expect(fixture.nativeElement.querySelector('aside nav a[routerLink="/processes"]')).toBeNull();
+    });
+  });
+
+  describe('Mandatory Terms & Conditions acceptance enforcement', () => {
+    it('should render blocking TermsModalComponent, set inert on shell, and accept terms cleanly', async () => {
+      authServiceMock.requiresTermsAcceptance.set(true);
+      fixture.detectChanges();
+
+      const shellWrapper = fixture.nativeElement.querySelector('div.flex.h-screen') as HTMLElement;
+      expect(shellWrapper.hasAttribute('inert')).toBe(true);
+      expect(document.body.querySelector('#terms-modal-body')).toBeTruthy();
+      expect(document.body.querySelector('#terms-consent-checkbox')).toBeTruthy();
+
+      await component.onAcceptTerms();
+      fixture.detectChanges();
+
+      expect(authServiceMock.acceptTermsAndConditions).toHaveBeenCalledOnce();
+      expect(component.requiresTermsAcceptance()).toBe(false);
+      expect(shellWrapper.hasAttribute('inert')).toBe(false);
+      expect(document.body.querySelector('#terms-modal-body')).toBeNull();
+    });
+
+    it('should show inline error when acceptTermsAndConditions fails and sign out on declinedLogout', async () => {
+      authServiceMock.requiresTermsAcceptance.set(true);
+      authServiceMock.acceptTermsAndConditions.mockRejectedValueOnce(
+        new Error('Error al registrar aceptación'),
+      );
+      fixture.detectChanges();
+
+      await component.onAcceptTerms();
+      fixture.detectChanges();
+
+      expect(component.termsErrorMessage()).toBe('Error al registrar aceptación');
+      expect(document.body.querySelector('#terms-modal-error')?.textContent).toContain(
+        'Error al registrar aceptación',
+      );
+      expect(component.requiresTermsAcceptance()).toBe(true);
+
+      await component.onDeclineTermsLogout();
+      expect(inactivityServiceMock.stopMonitoring).toHaveBeenCalled();
+      expect(authServiceMock.signOut).toHaveBeenCalledOnce();
     });
   });
 });

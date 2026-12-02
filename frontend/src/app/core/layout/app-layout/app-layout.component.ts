@@ -1,4 +1,4 @@
-import { Component, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { Component, computed, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { DialogModule } from 'primeng/dialog';
@@ -8,6 +8,7 @@ import { TopbarComponent } from '../topbar/topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { InactivityService } from '../../services/inactivity.service';
 import { extractRoleNames } from '../../models/user.model';
+import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 
 /**
  * AppLayoutComponent serves as the primary application layout for authenticated views.
@@ -27,6 +28,7 @@ import { extractRoleNames } from '../../models/user.model';
     DialogModule,
     ButtonDirective,
     TopbarComponent,
+    TermsModalComponent,
   ],
   templateUrl: './app-layout.component.html',
   styleUrl: './app-layout.component.css',
@@ -49,6 +51,19 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
   /** Signal holding all active role codes assigned to the current user. */
   readonly userRoles = signal<string[]>([]);
+
+  /** Indicates whether the active user must accept Terms & Conditions before operating the SGC. */
+  readonly requiresTermsAcceptance = computed<boolean>(() =>
+    typeof this.authService.requiresTermsAcceptance === 'function'
+      ? this.authService.requiresTermsAcceptance()
+      : false,
+  );
+
+  /** Tracks in-flight RPC persistence while submitting mandatory terms consent. */
+  readonly isAcceptingTerms = signal<boolean>(false);
+
+  /** Holds any Spanish error returned if persisting mandatory terms consent fails. */
+  readonly termsErrorMessage = signal<string | null>(null);
 
   /**
    * Indicates whether the currently authenticated user holds the Administrator role.
@@ -76,6 +91,14 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
     });
 
     await this.loadUserRole();
+
+    if (
+      typeof this.authService.currentUser === 'function' &&
+      !this.authService.currentUser() &&
+      typeof this.authService.getCurrentUserProfile === 'function'
+    ) {
+      await this.authService.getCurrentUserProfile();
+    }
   }
 
   /**
@@ -146,5 +169,36 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   async onLogout(): Promise<void> {
     this.inactivityService.stopMonitoring();
     await this.authService.signOut();
+  }
+
+  /**
+   * Persists the user's acceptance of the active Terms & Conditions version.
+   */
+  async onAcceptTerms(): Promise<void> {
+    if (this.isAcceptingTerms()) {
+      return;
+    }
+
+    this.isAcceptingTerms.set(true);
+    this.termsErrorMessage.set(null);
+
+    try {
+      await this.authService.acceptTermsAndConditions();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'No se pudo registrar la aceptación de los Términos y Condiciones. Intentá nuevamente.';
+      this.termsErrorMessage.set(message);
+    } finally {
+      this.isAcceptingTerms.set(false);
+    }
+  }
+
+  /**
+   * Signs out immediately when the user declines Terms & Conditions in blocking mode.
+   */
+  async onDeclineTermsLogout(): Promise<void> {
+    await this.onLogout();
   }
 }

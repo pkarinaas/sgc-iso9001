@@ -333,6 +333,43 @@
   color: #881337;
 }
 
+/* Help Dropdown Menu */
+.help-menu {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+
+.help-menu-item {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  padding: 0.55rem 0.75rem;
+  border: none;
+  border-radius: 6px;
+  background: transparent;
+  color: #334155;
+  font-size: 0.84rem;
+  font-weight: 500;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.help-menu-item:hover {
+  background-color: #fff1f2;
+  color: #881337;
+}
+
+.help-menu-item i {
+  font-size: 0.95rem;
+  color: #881337;
+  flex-shrink: 0;
+}
+
 /* Responsive adjustments */
 @media (max-width: 640px) {
   .topbar-container {

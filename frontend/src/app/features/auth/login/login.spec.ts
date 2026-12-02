@@ -1,7 +1,7 @@
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { ActivatedRoute, convertToParamMap, provideRouter, Router } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
 import { INACTIVE_ACCOUNT_MESSAGE, LoginComponent } from './login';
 import { AuthService, type SignInResult } from '../../../core/services/auth.service';
@@ -71,6 +71,10 @@ describe('LoginComponent', () => {
   beforeEach(() => {
     vi.restoreAllMocks();
     TestBed.resetTestingModule();
+  });
+
+  afterEach(() => {
+    fixture?.destroy();
   });
 
   it('should sign in active user and navigate to /dashboard without error banner', async () => {
@@ -163,5 +167,28 @@ describe('LoginComponent', () => {
     expect(forgotLink).toBeTruthy();
     expect(forgotLink?.textContent?.trim()).toBe('Olvidé mi contraseña');
     expect(forgotLink?.getAttribute('href')).toBe('/forgot-password');
+  });
+
+  it('should render footer link and open TermsModalComponent in readonly mode on click', async () => {
+    await setupComponent();
+
+    const termsBtn = fixture.nativeElement.querySelector(
+      '#login-terms-btn',
+    ) as HTMLButtonElement | null;
+    expect(termsBtn).toBeTruthy();
+    expect(termsBtn?.textContent?.trim()).toBe('Términos y Condiciones y Privacidad');
+
+    termsBtn?.click();
+    fixture.detectChanges();
+
+    expect(component.isTermsModalVisible()).toBe(true);
+    expect(document.body.querySelector('#terms-modal-body')).toBeTruthy();
+    expect(document.body.querySelector('#terms-consent-checkbox')).toBeNull();
+
+    const closeBtn = document.body.querySelector('#btn-terms-close') as HTMLButtonElement | null;
+    closeBtn?.click();
+    fixture.detectChanges();
+
+    expect(component.isTermsModalVisible()).toBe(false);
   });
 });

@@ -419,6 +419,29 @@ a.drive-pill--synced:hover {
   font-weight: 600;
   font-size: 0.875rem;
   border-bottom: 2px solid #f1e4e8 !important;
+  white-space: nowrap;
+}
+
+.th-sort-content {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  white-space: nowrap;
+}
+
+:host ::ng-deep .th-sort-content p-sort-icon {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.col-code {
+  min-width: 7.5rem;
+}
+
+.col-version,
+.col-date {
+  min-width: 7rem;
 }
 
 /* Body cells */

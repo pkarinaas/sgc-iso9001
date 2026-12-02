@@ -4,7 +4,7 @@
   <!-- Page header -->
   <header class="user-list-header">
     <div class="user-list-header__titles">
-      <h1 class="user-list-header__title">Gestión de Empleados y Roles</h1>
+      <h1 class="user-list-header__title">Gestión de Usuarios y Roles</h1>
       <p class="user-list-header__subtitle">
         Administración de cuentas y permisos del Sistema de Gestión de Calidad
       </p>
@@ -18,7 +18,7 @@
       (click)="openCreateDialog()"
     >
       <i class="pi pi-user-plus" pButtonIcon></i>
-      <span pButtonLabel>Nuevo Empleado</span>
+      <span pButtonLabel>Nuevo Usuario</span>
     </button>
   </header>
 
@@ -42,7 +42,7 @@
       [globalFilterFields]="['full_name', 'email']"
       [sortMode]="'multiple'"
       [showCurrentPageReport]="true"
-      currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} empleados"
+      currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} usuarios"
       styleClass="p-datatable-striped p-datatable-gridlines"
     >
       <!-- ── Caption: global search + dropdowns ── -->
@@ -197,7 +197,7 @@
         <tr>
           <td colspan="6" class="user-list-empty">
             <i class="pi pi-inbox user-list-empty__icon"></i>
-            <p>No se encontraron empleados registrados con los filtros seleccionados.</p>
+            <p>No se encontraron usuarios registrados con los filtros seleccionados.</p>
           </td>
         </tr>
       </ng-template>
@@ -212,7 +212,7 @@
   [(visible)]="isDialogVisible"
   [modal]="true"
   [style]="{ width: '450px' }"
-  [header]="isEditMode() ? 'Editar Empleado' : 'Nuevo Empleado'"
+  [header]="isEditMode() ? 'Editar Usuario' : 'Nuevo Usuario'"
   [closable]="true"
   (onHide)="closeDialog()"
 >
@@ -258,7 +258,7 @@
         type="email"
         pInputText
         formControlName="email"
-        placeholder="empleado@empresa.com"
+        placeholder="usuario@empresa.com"
         class="w-full"
         [class.ng-invalid]="userForm.controls.email.invalid && userForm.controls.email.touched"
       />

@@ -11,7 +11,9 @@ import {
   PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE,
   PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE,
   PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE,
+  TERMS_ACCEPTANCE_ERROR_MESSAGE,
 } from './auth.service';
+import { CURRENT_TERMS_VERSION } from '../../shared/constants/terms-and-privacy.constants';
 import { supabase, parseAuthUrlState } from '../supabase/supabase.client';
 import { extractRoleName, extractRoleNames, formatRoleLabel } from '../models/user.model';
 
@@ -165,7 +167,7 @@ describe('AuthService & Multi-Role Helpers', () => {
     const profile = await service.getCurrentUserProfile();
 
     expect(usersSelectSpy).toHaveBeenCalledWith(
-      'id, email, full_name, role_id, is_active, created_at, assigned_processes',
+      'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version',
     );
     expect(userRolesSelectSpy).toHaveBeenCalledWith('role_id, roles(id, name)');
     expect(profile?.roleNames).toEqual(['APPROVER', 'REVIEWER']);
@@ -607,6 +609,153 @@ describe('AuthService & Multi-Role Helpers', () => {
       expect(signOutSpy).toHaveBeenCalledOnce();
       expect(router.navigate).not.toHaveBeenCalled();
       expect(service.session()).toBeNull();
+    });
+  });
+
+  describe('Terms & Conditions acceptance and requiresTermsAcceptance', () => {
+    it('should compute requiresTermsAcceptance accurately for null, outdated, current, and recovery states', async () => {
+      // Unaccepted user (terms_accepted_at null) -> required
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            terms_accepted_at: null,
+            terms_version: null,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.requiresTermsAcceptance()).toBe(true);
+      expect(service.termsAcceptedAt()).toBeNull();
+      expect(service.termsAcceptedVersion()).toBeNull();
+
+      // Outdated version ('0.9') -> required
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            terms_accepted_at: '2026-01-01T10:00:00Z',
+            terms_version: '0.9',
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.requiresTermsAcceptance()).toBe(true);
+      expect(service.termsAcceptedVersion()).toBe('0.9');
+
+      // Current version -> not required
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            terms_accepted_at: '2026-12-01T10:00:00Z',
+            terms_version: CURRENT_TERMS_VERSION,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.requiresTermsAcceptance()).toBe(false);
+      expect(service.termsAcceptedAt()).toBe('2026-12-01T10:00:00Z');
+      expect(service.termsAcceptedVersion()).toBe(CURRENT_TERMS_VERSION);
+    });
+
+    it('should persist terms via RPC, update in-memory user signals, and clear requiresTermsAcceptance', async () => {
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            terms_accepted_at: null,
+            terms_version: null,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.requiresTermsAcceptance()).toBe(true);
+
+      const rpcSpy = vi.spyOn(supabase, 'rpc').mockResolvedValueOnce({
+        data: {
+          terms_accepted_at: '2026-12-01T23:55:00.000Z',
+          terms_version: CURRENT_TERMS_VERSION,
+        },
+        error: null,
+      } as never);
+
+      await service.acceptTermsAndConditions();
+
+      expect(rpcSpy).toHaveBeenCalledWith('accept_terms_and_conditions', {
+        p_version: CURRENT_TERMS_VERSION,
+      });
+      expect(service.requiresTermsAcceptance()).toBe(false);
+      expect(service.termsAcceptedAt()).toBe('2026-12-01T23:55:00.000Z');
+      expect(service.termsAcceptedVersion()).toBe(CURRENT_TERMS_VERSION);
+    });
+
+    it('should keep requiresTermsAcceptance false during password recovery and map RPC errors to Spanish', async () => {
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            terms_accepted_at: null,
+            terms_version: null,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.requiresTermsAcceptance()).toBe(true);
+
+      // Verify password recovery session suppresses blocking terms modal
+      await service.verifyRecoverySession('', '');
+      expect(service.isPasswordRecoverySession()).toBe(true);
+      expect(service.requiresTermsAcceptance()).toBe(false);
+
+      vi.spyOn(supabase, 'rpc').mockResolvedValueOnce({
+        data: null,
+        error: { message: 'RPC failure' },
+      } as never);
+
+      await expect(service.acceptTermsAndConditions()).rejects.toThrow(
+        TERMS_ACCEPTANCE_ERROR_MESSAGE,
+      );
     });
   });
 });

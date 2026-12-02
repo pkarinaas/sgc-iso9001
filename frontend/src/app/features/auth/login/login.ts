@@ -11,6 +11,7 @@ import { PasswordModule } from 'primeng/password';
 import { ButtonModule } from 'primeng/button';
 import { MessageModule } from 'primeng/message';
 import { AuthService } from '../../../core/services/auth.service';
+import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 
 export const INACTIVE_ACCOUNT_MESSAGE =
   'Tu cuenta se encuentra inactiva. Contactá al administrador del sistema.';
@@ -31,6 +32,7 @@ export const INACTIVE_ACCOUNT_MESSAGE =
     PasswordModule,
     ButtonModule,
     MessageModule,
+    TermsModalComponent,
   ],
 })
 export class LoginComponent implements OnInit {
@@ -50,6 +52,9 @@ export class LoginComponent implements OnInit {
 
   /** Holds the error message to display when credentials are wrong or account is inactive. */
   readonly errorMessage = signal<string | null>(null);
+
+  /** Controls visibility of the read-only Terms & Conditions and Privacy Policy modal. */
+  readonly isTermsModalVisible = signal<boolean>(false);
 
   ngOnInit(): void {
     if (this.route.snapshot.queryParamMap.get('reason') === 'inactive') {
@@ -89,5 +94,15 @@ export class LoginComponent implements OnInit {
     }
 
     await this.router.navigate(['/dashboard']);
+  }
+
+  /** Opens the read-only Terms & Conditions and Privacy Policy dialog. */
+  openTermsModal(): void {
+    this.isTermsModalVisible.set(true);
+  }
+
+  /** Closes the read-only Terms & Conditions and Privacy Policy dialog. */
+  closeTermsModal(): void {
+    this.isTermsModalVisible.set(false);
   }
 }

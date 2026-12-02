@@ -51,6 +51,10 @@ export interface User {
   process_area?: string | null;
   is_active: boolean;
   created_at: string;
+  /** UTC ISO timestamp recording when the user accepted Terms & Conditions. */
+  terms_accepted_at?: string | null;
+  /** Accepted Terms & Conditions version identifier (e.g. '1.0'). */
+  terms_version?: string | null;
   /** Legacy nested role object returned by the Supabase single-role join. */
   roles?: Role | null;
   /** Multi-role relations joined from public.user_roles(role_id, roles(id, name)). */

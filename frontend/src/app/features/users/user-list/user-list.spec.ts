@@ -331,4 +331,65 @@ describe('UserListComponent', () => {
     ]);
     expect(editOptions.find((p) => p.code === 'bacteriologia')?.name).toBe('Bacteriología');
   });
+
+  it('should display Usuario terminology across header, buttons, empty state, dialog, and notifications', async () => {
+    const compiled = fixture.nativeElement as HTMLElement;
+    expect(compiled.querySelector('.user-list-header__title')?.textContent?.trim()).toBe(
+      'Gestión de Usuarios y Roles',
+    );
+    expect(compiled.querySelector('#btn-new-user')?.textContent).toContain('Nuevo Usuario');
+
+    // Empty state message
+    mockUserService.users.set([]);
+    fixture.detectChanges();
+    expect(compiled.querySelector('.user-list-empty')?.textContent).toContain(
+      'No se encontraron usuarios registrados con los filtros seleccionados.',
+    );
+    mockUserService.users.set([...mockUsers]);
+    fixture.detectChanges();
+
+    // Create dialog title & placeholder
+    component.openCreateDialog();
+    fixture.detectChanges();
+    expect(document.querySelector('.p-dialog-title')?.textContent?.trim()).toBe('Nuevo Usuario');
+    expect(
+      (document.querySelector('#input-email') as HTMLInputElement | null)?.getAttribute(
+        'placeholder',
+      ),
+    ).toBe('usuario@empresa.com');
+
+    // Save create toast
+    const msgService = fixture.debugElement.injector.get(MessageService);
+    const msgSpy = vi.spyOn(msgService, 'add');
+    component.userForm.patchValue({
+      full_name: 'Carlos Ruiz',
+      email: 'carlos@empresa.com',
+      password: 'password123',
+      role_ids: [1],
+      assigned_processes: ['quimica_clinica'],
+    });
+    await component.saveUser();
+    expect(msgSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: 'Usuario creado correctamente.' }),
+    );
+
+    // Edit dialog title & save toast
+    component.openEditDialog({ ...mockUsers[0], assigned_processes: ['quimica_clinica'] });
+    fixture.detectChanges();
+    expect(document.querySelector('.p-dialog-title')?.textContent?.trim()).toBe('Editar Usuario');
+    await component.saveUser();
+    expect(msgSpy).toHaveBeenCalledWith(
+      expect.objectContaining({ detail: 'Usuario actualizado correctamente.' }),
+    );
+
+    // Toggle status confirmation copy
+    const confirmService = fixture.debugElement.injector.get(ConfirmationService);
+    const confirmSpy = vi.spyOn(confirmService, 'confirm');
+    component.onToggleStatus(mockUsers[0]);
+    expect(confirmSpy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        message: expect.stringContaining('El usuario no podrá acceder al sistema.'),
+      }),
+    );
+  });
 });
