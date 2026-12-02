@@ -358,6 +358,36 @@ describe('TopbarComponent', () => {
       helpBtn.click();
       expect(helpSpy).toHaveBeenCalledOnce();
     });
+
+    it('should open help dropdown menu and launch readonly TermsModalComponent with accepted metadata', async () => {
+      authServiceMock.currentUser.set({
+        ...mockUser,
+        terms_accepted_at: '2026-12-01T14:20:00.000Z',
+        terms_version: '1.0',
+      });
+      fixture.detectChanges();
+
+      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      helpBtn.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const guideItem = document.querySelector('#btn-help-guide') as HTMLButtonElement | null;
+      const termsItem = document.querySelector('#btn-help-terms') as HTMLButtonElement | null;
+      expect(guideItem?.textContent).toContain('Guía de uso');
+      expect(termsItem?.textContent).toContain('Términos y Condiciones y Privacidad');
+
+      termsItem?.click();
+      fixture.detectChanges();
+
+      expect(component.isTermsModalVisible()).toBe(true);
+      expect(document.body.querySelector('#terms-modal-body')).toBeTruthy();
+      expect(document.body.querySelector('#terms-consent-checkbox')).toBeNull();
+      expect(document.body.querySelector('#terms-accepted-badge')?.textContent).toContain(
+        'Aceptado el 01/12/2026 · Versión 1.0',
+      );
+    });
   });
 
   describe('Sidebar toggle integration (Instruction 4)', () => {

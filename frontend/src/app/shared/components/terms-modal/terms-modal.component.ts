@@ -1,12 +1,22 @@
-import { ChangeDetectorRef, Component, EventEmitter, inject, Input, Output, signal } from '@angular/core';
+import {
+  ChangeDetectorRef,
+  Component,
+  EventEmitter,
+  inject,
+  Input,
+  Output,
+  signal,
+} from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ButtonDirective } from 'primeng/button';
 import { Checkbox } from 'primeng/checkbox';
 import { DialogModule } from 'primeng/dialog';
 import {
   CURRENT_TERMS_VERSION,
+  LEGAL_DOCUMENT_GROUPS,
   TERMS_AND_PRIVACY_SECTIONS,
   TERMS_LAST_UPDATED,
+  type LegalDocumentGroup,
   type LegalSection,
 } from '../../constants/terms-and-privacy.constants';
 
@@ -32,7 +42,10 @@ export class TermsModalComponent {
   /** Last updated label exposed to template. */
   readonly lastUpdated: string = TERMS_LAST_UPDATED;
 
-  /** Ordered list of 8 legal sections in Spanish. */
+  /** Structured document groups separating Terms of Use from Privacy Policy. */
+  readonly documentGroups: readonly LegalDocumentGroup[] = LEGAL_DOCUMENT_GROUPS;
+
+  /** Flattened list of legal clauses exposed for compatibility. */
   readonly sections: readonly LegalSection[] = TERMS_AND_PRIVACY_SECTIONS;
 
   /** Tracks explicit user checkbox confirmation while in blocking mode. */

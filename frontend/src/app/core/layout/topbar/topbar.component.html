@@ -107,7 +107,7 @@
       </div>
     </p-popover>
 
-    <!-- Help / Tutorial Button -->
+    <!-- Help / Legal Menu Button & Dropdown -->
     <button
       id="btn-help"
       type="button"
@@ -117,10 +117,50 @@
       pTooltip="Ayuda"
       tooltipPosition="bottom"
       aria-label="Ayuda"
-      (click)="onHelpClick()"
+      (click)="helpPopover.toggle($event); onHelpClick()"
     >
       <i class="pi pi-question-circle text-lg"></i>
     </button>
+
+    <p-popover
+      #helpPopover
+      styleClass="help-popover"
+      [style]="{
+        width: '280px',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '10px',
+        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)',
+        '--p-popover-background': '#ffffff',
+        '--p-popover-border-color': '#e2e8f0',
+        '--p-popover-border-radius': '10px',
+        '--p-popover-content-padding': '0.35rem'
+      }"
+    >
+      <div class="help-menu" role="menu" aria-label="Menú de ayuda">
+        <button
+          id="btn-help-guide"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); onHelpGuideClick()"
+        >
+          <i class="pi pi-question-circle" aria-hidden="true"></i>
+          <span>Guía de uso</span>
+        </button>
+
+        <button
+          id="btn-help-terms"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); openTermsModal()"
+        >
+          <i class="pi pi-shield" aria-hidden="true"></i>
+          <span>Términos y Condiciones y Privacidad</span>
+        </button>
+      </div>
+    </p-popover>
 
     <!-- User Information -->
     <div class="user-profile-badge">
@@ -150,4 +190,15 @@
     </div>
   </div>
 </header>
+
+@if (isTermsModalVisible()) {
+  <app-terms-modal
+    [visible]="isTermsModalVisible()"
+    (visibleChange)="isTermsModalVisible.set($event)"
+    mode="readonly"
+    [acceptedAt]="termsAcceptedAt()"
+    [acceptedVersion]="termsAcceptedVersion()"
+    (closed)="closeTermsModal()"
+  />
+}
 

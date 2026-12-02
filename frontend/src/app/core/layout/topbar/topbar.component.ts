@@ -16,6 +16,7 @@ import { PopoverModule } from 'primeng/popover';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
 import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.model';
+import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 
 /**
  * TopbarComponent provides the global header bar for authenticated views.
@@ -27,7 +28,7 @@ import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.
 @Component({
   selector: 'app-topbar',
   standalone: true,
-  imports: [CommonModule, DatePipe, ButtonDirective, Tooltip, PopoverModule],
+  imports: [CommonModule, DatePipe, ButtonDirective, Tooltip, PopoverModule, TermsModalComponent],
   templateUrl: './topbar.component.html',
   styleUrl: './topbar.component.css',
 })
@@ -62,6 +63,23 @@ export class TopbarComponent implements OnInit {
 
   /** Holds the current user's profile data. */
   readonly currentUser = signal<User | null>(null);
+
+  /** Controls visibility of the read-only Terms & Conditions and Privacy Policy modal. */
+  readonly isTermsModalVisible = signal<boolean>(false);
+
+  /** Recorded acceptance timestamp displayed inside the read-only terms modal. */
+  readonly termsAcceptedAt = computed<string | null>(() => {
+    const authUser =
+      typeof this.authService.currentUser === 'function' ? this.authService.currentUser() : null;
+    return authUser?.terms_accepted_at ?? this.currentUser()?.terms_accepted_at ?? null;
+  });
+
+  /** Recorded accepted version displayed inside the read-only terms modal. */
+  readonly termsAcceptedVersion = computed<string | null>(() => {
+    const authUser =
+      typeof this.authService.currentUser === 'function' ? this.authService.currentUser() : null;
+    return authUser?.terms_version ?? this.currentUser()?.terms_version ?? null;
+  });
 
   /** True while the user profile data is being loaded. */
   readonly isLoading = signal<boolean>(false);
@@ -187,6 +205,27 @@ export class TopbarComponent implements OnInit {
    */
   onHelpClick(): void {
     this.help.emit();
+  }
+
+  /**
+   * Emits the help guide action from the help dropdown menu.
+   */
+  onHelpGuideClick(): void {
+    this.help.emit();
+  }
+
+  /**
+   * Opens the read-only Terms & Conditions and Privacy Policy modal from the help menu.
+   */
+  openTermsModal(): void {
+    this.isTermsModalVisible.set(true);
+  }
+
+  /**
+   * Closes the read-only Terms & Conditions and Privacy Policy modal.
+   */
+  closeTermsModal(): void {
+    this.isTermsModalVisible.set(false);
   }
 }
 

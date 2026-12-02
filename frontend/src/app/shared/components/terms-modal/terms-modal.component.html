@@ -17,9 +17,7 @@
         <i class="pi pi-shield"></i>
       </div>
       <div class="terms-modal__header-text">
-        <h2 class="terms-modal__title" id="terms-modal-title">
-          Términos y Condiciones y Política de Privacidad
-        </h2>
+        <h2 class="terms-modal__title" id="terms-modal-title">Términos de Uso y Privacidad</h2>
         <span class="terms-modal__version-pill" id="terms-modal-version">
           Versión {{ termsVersion }} · {{ lastUpdated }}
         </span>
@@ -31,18 +29,30 @@
     class="terms-modal__body"
     id="terms-modal-body"
     tabindex="0"
-    aria-label="Contenido legal de Términos y Condiciones y Política de Privacidad"
+    aria-label="Contenido legal de Términos de Uso y Privacidad"
   >
-    @for (section of sections; track section.number) {
-      <section class="terms-modal__section" [attr.id]="'terms-section-' + section.number">
-        <h3 class="terms-modal__section-title">
-          <span class="terms-modal__section-number">{{ section.number }}.</span>
-          {{ section.title }}
-        </h3>
-        @for (paragraph of section.paragraphs; track $index) {
-          <p class="terms-modal__paragraph">{{ paragraph }}</p>
+    @for (group of documentGroups; track group.id) {
+      <div class="terms-modal__document-group" [attr.id]="'terms-group-' + group.id">
+        <div class="terms-modal__group-header">
+          <h3 class="terms-modal__group-title">{{ group.title }}</h3>
+          <p class="terms-modal__group-subtitle">{{ group.subtitle }}</p>
+        </div>
+
+        @for (section of group.sections; track section.number) {
+          <section
+            class="terms-modal__section"
+            [attr.id]="'terms-section-' + group.id + '-' + section.number"
+          >
+            <h4 class="terms-modal__section-title">
+              <span class="terms-modal__section-number">{{ section.number }}.</span>
+              {{ section.title }}
+            </h4>
+            @for (paragraph of section.paragraphs; track $index) {
+              <p class="terms-modal__paragraph">{{ paragraph }}</p>
+            }
+          </section>
         }
-      </section>
+      </div>
     }
   </div>
 

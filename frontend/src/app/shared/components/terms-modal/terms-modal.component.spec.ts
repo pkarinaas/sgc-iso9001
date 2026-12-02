@@ -5,6 +5,7 @@ import { Dialog } from 'primeng/dialog';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   CURRENT_TERMS_VERSION,
+  LEGAL_DOCUMENT_GROUPS,
   TERMS_AND_PRIVACY_SECTIONS,
 } from '../../constants/terms-and-privacy.constants';
 import { TermsModalComponent, type TermsModalMode } from './terms-modal.component';
@@ -50,21 +51,31 @@ describe('TermsModalComponent', () => {
     fixture?.destroy();
   });
 
-  it('should render the header, version pill, and all 8 Argentine legal sections', async () => {
+  it('should render the updated header title, version pill, two separated document blocks, and all 8 clauses', async () => {
     await setupComponent({ visible: true, mode: 'readonly' });
 
     const titleEl = document.body.querySelector('#terms-modal-title');
     const versionEl = document.body.querySelector('#terms-modal-version');
     const bodyEl = document.body.querySelector('#terms-modal-body');
 
-    expect(titleEl?.textContent).toContain('Términos y Condiciones y Política de Privacidad');
+    expect(titleEl?.textContent?.trim()).toBe('Términos de Uso y Privacidad');
     expect(versionEl?.textContent).toContain(`Versión ${CURRENT_TERMS_VERSION}`);
+    expect(LEGAL_DOCUMENT_GROUPS).toHaveLength(2);
     expect(TERMS_AND_PRIVACY_SECTIONS).toHaveLength(8);
 
-    for (const section of TERMS_AND_PRIVACY_SECTIONS) {
-      const sectionEl = document.body.querySelector(`#terms-section-${section.number}`);
-      expect(sectionEl).toBeTruthy();
-      expect(sectionEl?.textContent).toContain(section.title);
+    const termsGroup = document.body.querySelector('#terms-group-terms-of-use');
+    const privacyGroup = document.body.querySelector('#terms-group-privacy-policy');
+    expect(termsGroup?.textContent).toContain('Términos y Condiciones de Uso');
+    expect(privacyGroup?.textContent).toContain('Política de Privacidad y Protección de Datos');
+
+    for (const group of LEGAL_DOCUMENT_GROUPS) {
+      for (const section of group.sections) {
+        const sectionEl = document.body.querySelector(
+          `#terms-section-${group.id}-${section.number}`,
+        );
+        expect(sectionEl).toBeTruthy();
+        expect(sectionEl?.textContent).toContain(section.title);
+      }
     }
 
     expect(bodyEl?.textContent).toContain('Ley 11.723');

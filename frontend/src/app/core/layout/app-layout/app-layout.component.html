@@ -1,4 +1,7 @@
-<div class="flex h-screen bg-gray-50 w-full overflow-hidden">
+<div
+  class="flex h-screen bg-gray-50 w-full overflow-hidden"
+  [attr.inert]="requiresTermsAcceptance() ? '' : null"
+>
   <!-- Sidebar (Left Panel) -->
   <aside
     class="w-64 bg-white border-r border-gray-200 flex flex-col sidebar shrink-0"
@@ -129,3 +132,13 @@
     </div>
   </ng-template>
 </p-dialog>
+
+<!-- Mandatory First-Access Terms & Conditions Modal -->
+<app-terms-modal
+  [visible]="requiresTermsAcceptance()"
+  mode="blocking"
+  [submitting]="isAcceptingTerms()"
+  [errorMessage]="termsErrorMessage()"
+  (accepted)="onAcceptTerms()"
+  (declinedLogout)="onDeclineTermsLogout()"
+/>

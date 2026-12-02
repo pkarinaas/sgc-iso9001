@@ -167,3 +167,27 @@
 :host ::ng-deep .login-card__submit button[pButton]:active:not(:disabled) {
   transform: translateY(0);
 }
+
+/* Legal consultation footer link */
+.login-card__legal-footer {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+}
+
+.login-card__legal-link {
+  background: transparent;
+  border: none;
+  padding: 0.125rem 0.25rem;
+  color: #64748b;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.login-card__legal-link:hover {
+  color: #881337;
+  text-decoration: underline;
+}
