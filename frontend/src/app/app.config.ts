@@ -13,6 +13,7 @@ import Aura from '@primeng/themes/aura';
 import { definePreset } from '@primeuix/themes';
 import { provideServiceWorker } from '@angular/service-worker';
 import { routes } from './app.routes';
+import { AuthService } from './core/services/auth.service';
 
 const SgcPreset = definePreset(Aura, {
   semantic: {
@@ -58,6 +59,8 @@ export const appConfig: ApplicationConfig = {
       useValue: primeNGConfig,
     },
     provideAppInitializer(() => {
+      // Instantiate AuthService eagerly so PASSWORD_RECOVERY events are captured before lazy routes mount.
+      inject(AuthService);
       const primeNG = inject(PrimeNG);
       primeNG.setConfig(primeNGConfig);
       primeNG.setTranslation({

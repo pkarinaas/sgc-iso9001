@@ -1,7 +1,7 @@
 import { inject, signal, computed, Injectable } from '@angular/core';
 import { Router } from '@angular/router';
 import type { Session, AuthError } from '@supabase/supabase-js';
-import { supabase } from '../supabase/supabase.client';
+import { initialAuthUrl, parseAuthUrlState, supabase } from '../supabase/supabase.client';
 import {
   extractRoleNames,
   type Role,
@@ -19,6 +19,18 @@ export const PASSWORD_RESET_NETWORK_ERROR_MESSAGE =
 
 export const PASSWORD_RESET_GENERIC_ERROR_MESSAGE =
   'No pudimos enviar el enlace de recuperación en este momento. Intentá nuevamente más tarde.';
+
+export const PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE =
+  'La nueva contraseña debe ser diferente a la contraseña actual.';
+
+export const PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE =
+  'La contraseña no cumple con los requisitos mínimos de seguridad (al menos 8 caracteres).';
+
+export const PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE =
+  'El enlace de recuperación expiró o ya fue utilizado. Solicitá uno nuevo para continuar.';
+
+export const PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE =
+  'No pudimos actualizar tu contraseña en este momento. Intentá nuevamente.';
 
 export interface SignInResult {
   session: Session | null;
@@ -77,6 +89,20 @@ export class AuthService {
   /** Public read-only view of the current user profile data. */
   readonly currentUser = this._currentUser.asReadonly();
 
+  /** Tracks whether a password recovery session is active or detected from initial URL params. */
+  private readonly _isPasswordRecoverySession = signal<boolean>(
+    initialAuthUrl.hasRecoveryParam && !initialAuthUrl.hasAuthError,
+  );
+
+  /** Stores any initial URL auth error code captured before Supabase modified window.location. */
+  private readonly _initialAuthError = signal<string | null>(initialAuthUrl.errorCode);
+
+  /** Public read-only view indicating an active password recovery flow. */
+  readonly isPasswordRecoverySession = this._isPasswordRecoverySession.asReadonly();
+
+  /** Backwards-compatible alias for `isPasswordRecoverySession`. */
+  readonly isPasswordRecovery = this._isPasswordRecoverySession.asReadonly();
+
   /**
    * Promise that resolves once the initial `getSession()` call completes.
    */
@@ -97,8 +123,13 @@ export class AuthService {
       });
 
     // Keep the session Signal in sync with Supabase auth state changes.
-    supabase.auth.onAuthStateChange((_event, session) => {
+    supabase.auth.onAuthStateChange((event, session) => {
       this._session.set(session);
+      if (event === 'PASSWORD_RECOVERY') {
+        this._isPasswordRecoverySession.set(true);
+      } else if (event === 'SIGNED_OUT') {
+        this._isPasswordRecoverySession.set(false);
+      }
       if (!session) {
         this._userRoles.set([]);
         this._currentUser.set(null);
@@ -124,6 +155,8 @@ export class AuthService {
     this._session.set(null);
     this._userRoles.set([]);
     this._currentUser.set(null);
+    this._isPasswordRecoverySession.set(false);
+    this._initialAuthError.set(null);
   }
 
   /**
@@ -414,9 +447,171 @@ export class AuthService {
     }
   }
 
-  /** Signs the current user out and navigates to the login page. */
-  async signOut(): Promise<void> {
+  /**
+   * Validates whether the current page load holds an authentic Supabase password recovery
+   * session or URL token/code, relying on Supabase's built-in `detectSessionInUrl` without
+   * double-consuming PKCE codes, while rejecting URL error links and unauthenticated direct visits.
+   *
+   * @param urlSearch - Optional query string override (defaults to current `window.location.search`).
+   * @param urlHash   - Optional hash fragment override (defaults to current `window.location.hash`).
+   * @returns `true` if a recovery session is active or latched; `false` otherwise.
+   */
+  async verifyRecoverySession(urlSearch?: string, urlHash?: string): Promise<boolean> {
+    const usingExplicitUrl = urlSearch !== undefined || urlHash !== undefined;
+    const liveSearch = urlSearch ?? (typeof window !== 'undefined' ? window.location.search : '');
+    const liveHash = urlHash ?? (typeof window !== 'undefined' ? window.location.hash : '');
+    const liveState = parseAuthUrlState(liveSearch, liveHash);
+
+    if (liveState.hasAuthError || (!usingExplicitUrl && this._initialAuthError() !== null)) {
+      this._isPasswordRecoverySession.set(false);
+      return false;
+    }
+
+    await this.waitForInitialization();
+
+    try {
+      const { data: sessionData } = await supabase.auth.getSession();
+
+      if (sessionData.session) {
+        this._session.set(sessionData.session);
+        this._isPasswordRecoverySession.set(true);
+        return true;
+      }
+
+      const searchParams = new URLSearchParams(liveState.search);
+      const tokenHash = searchParams.get('token_hash');
+      if (tokenHash && searchParams.get('type') === 'recovery') {
+        const { data, error } = await supabase.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: 'recovery',
+        });
+        if (!error && data.session) {
+          this._session.set(data.session);
+          this._isPasswordRecoverySession.set(true);
+          return true;
+        }
+        return false;
+      }
+
+      if (this._isPasswordRecoverySession() && this._session() !== null) {
+        return true;
+      }
+
+      const hadRecoveryParams =
+        liveState.hasRecoveryParam ||
+        (!usingExplicitUrl && initialAuthUrl.hasRecoveryParam && !initialAuthUrl.hasAuthError);
+
+      if (hadRecoveryParams) {
+        return await this.waitForRecoveryAuthEvent();
+      }
+
+      return false;
+    } catch {
+      return false;
+    }
+  }
+
+  private waitForRecoveryAuthEvent(timeoutMs = 2000): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false;
+
+      const { data } = supabase.auth.onAuthStateChange((event, session) => {
+        if ((event === 'PASSWORD_RECOVERY' || event === 'SIGNED_IN') && session) {
+          this._session.set(session);
+          this._isPasswordRecoverySession.set(true);
+          finish(true);
+        }
+      });
+
+      const timerId = setTimeout(() => {
+        finish(false);
+      }, timeoutMs);
+
+      function finish(valid: boolean): void {
+        if (settled) {
+          return;
+        }
+        settled = true;
+        clearTimeout(timerId);
+        queueMicrotask(() => data.subscription.unsubscribe());
+        resolve(valid);
+      }
+    });
+  }
+
+  /**
+   * Updates the authenticated user's password via Supabase Auth during password recovery
+   * and maps common Supabase errors to clear Spanish messages.
+   *
+   * @param newPassword - The new plaintext password chosen by the user.
+   */
+  async updatePassword(newPassword: string): Promise<void> {
+    try {
+      const { error } = await supabase.auth.updateUser({ password: newPassword });
+
+      if (!error) {
+        return;
+      }
+
+      const authError = error as AuthError & { code?: string };
+      const message = (authError.message ?? '').toLowerCase();
+      const code = (authError.code ?? '').toLowerCase();
+
+      if (
+        code === 'same_password' ||
+        message.includes('different from the old password') ||
+        message.includes('same password')
+      ) {
+        throw new Error(PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE);
+      }
+
+      if (
+        code === 'weak_password' ||
+        message.includes('weak') ||
+        message.includes('at least') ||
+        message.includes('password should be')
+      ) {
+        throw new Error(PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE);
+      }
+
+      if (
+        authError.status === 401 ||
+        authError.status === 403 ||
+        code === 'session_not_found' ||
+        code === 'otp_expired' ||
+        message.includes('session missing') ||
+        message.includes('expired') ||
+        message.includes('invalid jwt') ||
+        message.includes('not authenticated')
+      ) {
+        throw new Error(PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE);
+      }
+
+      throw new Error(PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE);
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message === PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE ||
+          err.message === PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE ||
+          err.message === PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE ||
+          err.message === PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE)
+      ) {
+        throw err;
+      }
+
+      throw new Error(PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE, { cause: err });
+    }
+  }
+
+  /**
+   * Signs the current user out and optionally navigates to `/login`.
+   *
+   * @param redirectToLogin - Defaults to `true`; pass `false` to stay on the current view.
+   */
+  async signOut(redirectToLogin = true): Promise<void> {
     await this.terminateSession();
-    await this.router.navigate(['/login']);
+    if (redirectToLogin) {
+      await this.router.navigate(['/login']);
+    }
   }
 }

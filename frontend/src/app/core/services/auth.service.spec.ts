@@ -7,8 +7,12 @@ import {
   PASSWORD_RESET_GENERIC_ERROR_MESSAGE,
   PASSWORD_RESET_NETWORK_ERROR_MESSAGE,
   PASSWORD_RESET_RATE_LIMIT_MESSAGE,
+  PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE,
+  PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE,
+  PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE,
+  PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE,
 } from './auth.service';
-import { supabase } from '../supabase/supabase.client';
+import { supabase, parseAuthUrlState } from '../supabase/supabase.client';
 import { extractRoleName, extractRoleNames, formatRoleLabel } from '../models/user.model';
 
 describe('AuthService & Multi-Role Helpers', () => {
@@ -469,6 +473,140 @@ describe('AuthService & Multi-Role Helpers', () => {
       await expect(service.requestPasswordReset('usuario@empresa.com')).rejects.toThrow(
         PASSWORD_RESET_GENERIC_ERROR_MESSAGE,
       );
+    });
+  });
+
+  describe('verifyRecoverySession, updatePassword, and signOut(false)', () => {
+    it('should parse initial auth URL errors and recovery parameters synchronously', () => {
+      const recoveryHash = parseAuthUrlState('', '#access_token=abc&type=recovery');
+      expect(recoveryHash.hasRecoveryParam).toBe(true);
+      expect(recoveryHash.hasAuthError).toBe(false);
+
+      const expiredUrl = parseAuthUrlState('?error=access_denied&error_code=otp_expired', '');
+      expect(expiredUrl.hasAuthError).toBe(true);
+      expect(expiredUrl.errorCode).toBe('otp_expired');
+    });
+
+    it('should return false immediately when URL query or hash contains error parameters', async () => {
+      expect(
+        await service.verifyRecoverySession('?error=access_denied&error_code=otp_expired', ''),
+      ).toBe(false);
+      expect(service.isPasswordRecoverySession()).toBe(false);
+
+      expect(
+        await service.verifyRecoverySession('', '#error=access_denied&error_code=otp_expired'),
+      ).toBe(false);
+      expect(service.isPasswordRecoverySession()).toBe(false);
+    });
+
+    it('should resolve PKCE code via getSession without manually double-calling exchangeCodeForSession', async () => {
+      const exchangeSpy = vi.spyOn(supabase.auth, 'exchangeCodeForSession');
+
+      const isValid = await service.verifyRecoverySession('?code=pkce-code-123', '');
+
+      expect(exchangeSpy).not.toHaveBeenCalled();
+      expect(isValid).toBe(true);
+      expect(service.isPasswordRecoverySession()).toBe(true);
+      expect(service.isPasswordRecovery()).toBe(true);
+    });
+
+    it('should return true after Supabase strips hash when getSession returns an active recovery session', async () => {
+      const isValid = await service.verifyRecoverySession('', '');
+
+      expect(isValid).toBe(true);
+      expect(service.isPasswordRecoverySession()).toBe(true);
+    });
+
+    it('should latch PASSWORD_RECOVERY at startup, reject direct unauthenticated visits, and reset on signOut(false)', async () => {
+      let authCallback: ((event: string, session: Session | null) => void) | undefined;
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({
+        data: { session: null },
+        error: null,
+      });
+      vi.spyOn(supabase.auth, 'onAuthStateChange').mockImplementation(((cb: never) => {
+        authCallback = cb;
+        return {
+          data: { subscription: { unsubscribe: vi.fn(), id: 'sub-rec', callback: cb } },
+        };
+      }) as never);
+
+      TestBed.resetTestingModule();
+      TestBed.configureTestingModule({ providers: [provideRouter([])] });
+      const recoveryService = TestBed.inject(AuthService);
+
+      // Direct visit without PASSWORD_RECOVERY, session, or URL tokens must be rejected
+      expect(await recoveryService.verifyRecoverySession('', '')).toBe(false);
+      expect(recoveryService.isPasswordRecoverySession()).toBe(false);
+
+      // Simulate PASSWORD_RECOVERY firing during app startup before ResetPasswordComponent mounts
+      authCallback?.('PASSWORD_RECOVERY', mockSession);
+      expect(recoveryService.isPasswordRecoverySession()).toBe(true);
+      expect(await recoveryService.verifyRecoverySession('', '')).toBe(true);
+
+      await recoveryService.signOut(false);
+      expect(recoveryService.isPasswordRecoverySession()).toBe(false);
+      expect(recoveryService.session()).toBeNull();
+    });
+
+    it('should call supabase.auth.updateUser({ password }) and resolve on success', async () => {
+      const updateSpy = vi.spyOn(supabase.auth, 'updateUser').mockResolvedValueOnce({
+        data: { user: mockSession.user },
+        error: null,
+      });
+
+      await expect(service.updatePassword('NuevaClave123')).resolves.toBeUndefined();
+      expect(updateSpy).toHaveBeenCalledWith({ password: 'NuevaClave123' });
+    });
+
+    it('should map Supabase updateUser errors to clear Spanish messages', async () => {
+      vi.spyOn(supabase.auth, 'updateUser').mockResolvedValueOnce({
+        data: { user: null },
+        error: {
+          message: 'New password should be different from the old password.',
+          code: 'same_password',
+        } as never,
+      });
+      await expect(service.updatePassword('ClaveAnterior1')).rejects.toThrow(
+        PASSWORD_UPDATE_SAME_PASSWORD_MESSAGE,
+      );
+
+      vi.spyOn(supabase.auth, 'updateUser').mockResolvedValueOnce({
+        data: { user: null },
+        error: {
+          message: 'Password should be at least 8 characters.',
+          code: 'weak_password',
+        } as never,
+      });
+      await expect(service.updatePassword('123')).rejects.toThrow(
+        PASSWORD_UPDATE_WEAK_PASSWORD_MESSAGE,
+      );
+
+      vi.spyOn(supabase.auth, 'updateUser').mockResolvedValueOnce({
+        data: { user: null },
+        error: {
+          message: 'Auth session missing!',
+          status: 401,
+          code: 'session_not_found',
+        } as never,
+      });
+      await expect(service.updatePassword('NuevaClave123')).rejects.toThrow(
+        PASSWORD_UPDATE_SESSION_EXPIRED_MESSAGE,
+      );
+
+      vi.spyOn(supabase.auth, 'updateUser').mockRejectedValueOnce(new Error('Unexpected'));
+      await expect(service.updatePassword('NuevaClave123')).rejects.toThrow(
+        PASSWORD_UPDATE_GENERIC_ERROR_MESSAGE,
+      );
+    });
+
+    it('should sign out without navigating when redirectToLogin is false', async () => {
+      const signOutSpy = vi.spyOn(supabase.auth, 'signOut').mockResolvedValue({ error: null });
+
+      await service.signOut(false);
+
+      expect(signOutSpy).toHaveBeenCalledOnce();
+      expect(router.navigate).not.toHaveBeenCalled();
+      expect(service.session()).toBeNull();
     });
   });
 });
