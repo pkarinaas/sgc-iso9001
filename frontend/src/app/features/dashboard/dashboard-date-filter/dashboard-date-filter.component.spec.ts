@@ -110,8 +110,20 @@ describe('DashboardDateFilterComponent', () => {
     const emitSpy = vi.fn();
     component.dateRangeChange.subscribe(emitSpy);
 
-    const start = new Date(component.today.getFullYear(), component.today.getMonth(), 2, 14, 30);
-    const end = new Date(component.today.getFullYear(), component.today.getMonth(), 10, 9, 15);
+    const start = new Date(
+      component.today.getFullYear(),
+      component.today.getMonth(),
+      component.today.getDate() - 10,
+      14,
+      30,
+    );
+    const end = new Date(
+      component.today.getFullYear(),
+      component.today.getMonth(),
+      component.today.getDate() - 2,
+      9,
+      15,
+    );
 
     component.onStartDateChange(start);
     fixture.detectChanges();

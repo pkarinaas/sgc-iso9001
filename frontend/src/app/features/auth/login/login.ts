@@ -1,5 +1,5 @@
 import { Component, inject, OnInit, signal } from '@angular/core';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   FormBuilder,
   ReactiveFormsModule,
@@ -25,6 +25,7 @@ export const INACTIVE_ACCOUNT_MESSAGE =
   styleUrl: './login.css',
   imports: [
     ReactiveFormsModule,
+    RouterLink,
     CardModule,
     InputTextModule,
     PasswordModule,

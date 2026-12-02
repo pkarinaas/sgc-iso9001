@@ -2,7 +2,12 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter, Router } from '@angular/router';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type { Session } from '@supabase/supabase-js';
-import { AuthService } from './auth.service';
+import {
+  AuthService,
+  PASSWORD_RESET_GENERIC_ERROR_MESSAGE,
+  PASSWORD_RESET_NETWORK_ERROR_MESSAGE,
+  PASSWORD_RESET_RATE_LIMIT_MESSAGE,
+} from './auth.service';
 import { supabase } from '../supabase/supabase.client';
 import { extractRoleName, extractRoleNames, formatRoleLabel } from '../models/user.model';
 
@@ -403,6 +408,67 @@ describe('AuthService & Multi-Role Helpers', () => {
       expect(refreshed?.is_active).toBe(false);
       expect(service.currentUser()).toBeNull();
       expect(service.userRoles()).toEqual([]);
+    });
+  });
+
+  describe('requestPasswordReset', () => {
+    it('should normalize email to trimmed lowercase and pass /reset-password redirectTo URL', async () => {
+      const resetSpy = vi.spyOn(supabase.auth, 'resetPasswordForEmail').mockResolvedValueOnce({
+        data: {},
+        error: null,
+      });
+
+      await service.requestPasswordReset('  Usuario.Lab@Empresa.COM  ');
+
+      expect(resetSpy).toHaveBeenCalledOnce();
+      expect(resetSpy).toHaveBeenCalledWith('usuario.lab@empresa.com', {
+        redirectTo: `${window.location.origin}/reset-password`,
+      });
+    });
+
+    it('should silently succeed without enumerating accounts when Supabase returns user not found', async () => {
+      vi.spyOn(supabase.auth, 'resetPasswordForEmail').mockResolvedValueOnce({
+        data: null,
+        error: { message: 'User not found', status: 400 } as never,
+      });
+
+      await expect(service.requestPasswordReset('desconocido@empresa.com')).resolves.toBeUndefined();
+    });
+
+    it('should throw Spanish rate-limit message on HTTP 429 or throttle error', async () => {
+      vi.spyOn(supabase.auth, 'resetPasswordForEmail').mockResolvedValueOnce({
+        data: null,
+        error: {
+          message: 'For security purposes, you can only request this after 60 seconds.',
+          status: 429,
+          code: 'over_email_send_rate_limit',
+        } as never,
+      });
+
+      await expect(service.requestPasswordReset('usuario@empresa.com')).rejects.toThrow(
+        PASSWORD_RESET_RATE_LIMIT_MESSAGE,
+      );
+    });
+
+    it('should throw Spanish network error message when fetch rejects or fails', async () => {
+      vi.spyOn(supabase.auth, 'resetPasswordForEmail').mockRejectedValueOnce(
+        new TypeError('Failed to fetch'),
+      );
+
+      await expect(service.requestPasswordReset('usuario@empresa.com')).rejects.toThrow(
+        PASSWORD_RESET_NETWORK_ERROR_MESSAGE,
+      );
+    });
+
+    it('should throw generic Spanish error message for unexpected auth errors', async () => {
+      vi.spyOn(supabase.auth, 'resetPasswordForEmail').mockResolvedValueOnce({
+        data: null,
+        error: { message: 'Unexpected server error', status: 500 } as never,
+      });
+
+      await expect(service.requestPasswordReset('usuario@empresa.com')).rejects.toThrow(
+        PASSWORD_RESET_GENERIC_ERROR_MESSAGE,
+      );
     });
   });
 });

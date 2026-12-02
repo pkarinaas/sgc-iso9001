@@ -14,6 +14,13 @@ export const routes: Routes = [
     component: LoginComponent,
   },
   {
+    path: 'forgot-password',
+    loadComponent: () =>
+      import('./features/auth/forgot-password/forgot-password.component').then(
+        (m) => m.ForgotPasswordComponent,
+      ),
+  },
+  {
     path: '',
     component: AppLayoutComponent,
     canActivate: [authGuard],

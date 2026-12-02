@@ -11,6 +11,15 @@ import {
 
 export type SignInFailureReason = 'INVALID_CREDENTIALS' | 'INACTIVE_ACCOUNT';
 
+export const PASSWORD_RESET_RATE_LIMIT_MESSAGE =
+  'Por seguridad, aguardá unos segundos antes de solicitar un nuevo enlace.';
+
+export const PASSWORD_RESET_NETWORK_ERROR_MESSAGE =
+  'No pudimos conectar con el servidor. Verificá tu conexión a internet e intentá nuevamente.';
+
+export const PASSWORD_RESET_GENERIC_ERROR_MESSAGE =
+  'No pudimos enviar el enlace de recuperación en este momento. Intentá nuevamente más tarde.';
+
 export interface SignInResult {
   session: Session | null;
   error: AuthError | null;
@@ -329,6 +338,79 @@ export class AuthService {
       this._currentUser.set(null);
       this._userRoles.set([]);
       return null;
+    }
+  }
+
+  /**
+   * Sends a single-use password recovery email via Supabase Auth without exposing
+   * whether the target address exists in the database.
+   *
+   * @param email - Email address entered by the user.
+   */
+  async requestPasswordReset(email: string): Promise<void> {
+    const normalizedEmail = email.trim().toLowerCase();
+    const redirectTo = `${window.location.origin}/reset-password`;
+
+    try {
+      const { error } = await supabase.auth.resetPasswordForEmail(normalizedEmail, {
+        redirectTo,
+      });
+
+      if (!error) {
+        return;
+      }
+
+      const authError = error as AuthError & { code?: string };
+      const message = (authError.message ?? '').toLowerCase();
+      const code = (authError.code ?? '').toLowerCase();
+
+      if (
+        authError.status === 429 ||
+        code === 'over_email_send_rate_limit' ||
+        code === 'over_request_rate_limit' ||
+        message.includes('rate limit') ||
+        message.includes('too many requests') ||
+        message.includes('for security purposes') ||
+        message.includes('only request this after')
+      ) {
+        throw new Error(PASSWORD_RESET_RATE_LIMIT_MESSAGE);
+      }
+
+      // Never reveal whether an email address is registered.
+      if (message.includes('user not found')) {
+        return;
+      }
+
+      if (
+        authError.status === 0 ||
+        message.includes('failed to fetch') ||
+        message.includes('network') ||
+        message.includes('load failed')
+      ) {
+        throw new Error(PASSWORD_RESET_NETWORK_ERROR_MESSAGE);
+      }
+
+      throw new Error(PASSWORD_RESET_GENERIC_ERROR_MESSAGE);
+    } catch (err) {
+      if (
+        err instanceof Error &&
+        (err.message === PASSWORD_RESET_RATE_LIMIT_MESSAGE ||
+          err.message === PASSWORD_RESET_NETWORK_ERROR_MESSAGE ||
+          err.message === PASSWORD_RESET_GENERIC_ERROR_MESSAGE)
+      ) {
+        throw err;
+      }
+
+      const message = err instanceof Error ? err.message.toLowerCase() : '';
+      if (
+        message.includes('failed to fetch') ||
+        message.includes('network') ||
+        message.includes('load failed')
+      ) {
+        throw new Error(PASSWORD_RESET_NETWORK_ERROR_MESSAGE, { cause: err });
+      }
+
+      throw new Error(PASSWORD_RESET_GENERIC_ERROR_MESSAGE, { cause: err });
     }
   }
 

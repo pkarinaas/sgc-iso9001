@@ -114,6 +114,26 @@
   margin-bottom: 0.5rem;
 }
 
+/* Forgot password link */
+.login-card__forgot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -0.625rem;
+}
+
+.login-card__forgot-link {
+  color: var(--sgc-primary, #881337);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.login-card__forgot-link:hover {
+  color: var(--sgc-primary-hover, #9f1239);
+  text-decoration: underline;
+}
+
 /* Submit button */
 .login-card__submit {
   width: 100%;
