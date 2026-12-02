@@ -153,11 +153,19 @@
       <!-- Column headers -->
       <ng-template #header>
         <tr>
-          <th pSortableColumn="code">Código <p-sort-icon field="code" /></th>
-          <th pSortableColumn="title">Título <p-sort-icon field="title" /></th>
-          <th pSortableColumn="version">Versión <p-sort-icon field="version" /></th>
+          <th pSortableColumn="code" class="col-code">
+            <span class="th-sort-content">Código <p-sort-icon field="code" /></span>
+          </th>
+          <th pSortableColumn="title">
+            <span class="th-sort-content">Título <p-sort-icon field="title" /></span>
+          </th>
+          <th pSortableColumn="version" class="col-version">
+            <span class="th-sort-content">Versión <p-sort-icon field="version" /></span>
+          </th>
           <th>Estado</th>
-          <th pSortableColumn="updated_at">Fecha <p-sort-icon field="updated_at" /></th>
+          <th pSortableColumn="updated_at" class="col-date">
+            <span class="th-sort-content">Fecha <p-sort-icon field="updated_at" /></span>
+          </th>
           <th class="col-backup">Respaldo</th>
           <th class="col-actions">Acciones</th>
         </tr>

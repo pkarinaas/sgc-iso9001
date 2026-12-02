@@ -290,8 +290,8 @@ export class UserListComponent implements OnInit {
         severity: 'success',
         summary: 'Éxito',
         detail: this.isEditMode()
-          ? 'Empleado actualizado correctamente.'
-          : 'Empleado creado correctamente.',
+          ? 'Usuario actualizado correctamente.'
+          : 'Usuario creado correctamente.',
         life: 4000,
       });
       this.closeDialog();
@@ -361,7 +361,7 @@ export class UserListComponent implements OnInit {
     this.confirmationService.confirm({
       header: isActive ? 'Confirmar Desactivación' : 'Confirmar Activación',
       message: isActive
-        ? `¿Está seguro de que desea desactivar la cuenta de ${user.full_name}? El empleado no podrá acceder al sistema.`
+        ? `¿Está seguro de que desea desactivar la cuenta de ${user.full_name}? El usuario no podrá acceder al sistema.`
         : `¿Está seguro de que desea reactivar la cuenta de ${user.full_name}?`,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Sí, continuar',
