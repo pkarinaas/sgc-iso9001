@@ -55,6 +55,8 @@ export interface User {
   terms_accepted_at?: string | null;
   /** Accepted Terms & Conditions version identifier (e.g. '1.0'). */
   terms_version?: string | null;
+  /** Whether the user has completed or dismissed the interactive onboarding tour. */
+  has_completed_onboarding?: boolean;
   /** Legacy nested role object returned by the Supabase single-role join. */
   roles?: Role | null;
   /** Multi-role relations joined from public.user_roles(role_id, roles(id, name)). */

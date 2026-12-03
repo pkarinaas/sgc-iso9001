@@ -15,8 +15,10 @@ import { Tooltip } from 'primeng/tooltip';
 import { PopoverModule } from 'primeng/popover';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
+import { OnboardingService } from '../../services/onboarding.service';
 import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.model';
 import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
+import { FaqModalComponent } from '../../../shared/components/faq-modal/faq-modal.component';
 
 /**
  * TopbarComponent provides the global header bar for authenticated views.
@@ -28,13 +30,22 @@ import { TermsModalComponent } from '../../../shared/components/terms-modal/term
 @Component({
   selector: 'app-topbar',
   standalone: true,
-  imports: [CommonModule, DatePipe, ButtonDirective, Tooltip, PopoverModule, TermsModalComponent],
+  imports: [
+    CommonModule,
+    DatePipe,
+    ButtonDirective,
+    Tooltip,
+    PopoverModule,
+    TermsModalComponent,
+    FaqModalComponent,
+  ],
   templateUrl: './topbar.component.html',
   styleUrl: './topbar.component.css',
 })
 export class TopbarComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly notificationService = inject(NotificationService);
+  private readonly onboardingService = inject(OnboardingService);
   private readonly cdr = inject(ChangeDetectorRef);
 
   /** Expose unread notifications count signal from NotificationService. */
@@ -66,6 +77,9 @@ export class TopbarComponent implements OnInit {
 
   /** Controls visibility of the read-only Terms & Conditions and Privacy Policy modal. */
   readonly isTermsModalVisible = signal<boolean>(false);
+
+  /** Controls visibility of the role-aware Frequently Asked Questions modal. */
+  readonly isFaqModalVisible = signal<boolean>(false);
 
   /** Recorded acceptance timestamp displayed inside the read-only terms modal. */
   readonly termsAcceptedAt = computed<string | null>(() => {
@@ -212,6 +226,36 @@ export class TopbarComponent implements OnInit {
    */
   onHelpGuideClick(): void {
     this.help.emit();
+  }
+
+  /**
+   * Launches the interactive SGC onboarding tour from the help menu.
+   */
+  onStartInteractiveTour(): void {
+    if (!this.isSidebarVisible) {
+      this.toggleSidebar.emit();
+    }
+
+    const shouldMarkCompleted =
+      typeof this.authService.hasCompletedOnboarding === 'function'
+        ? !this.authService.hasCompletedOnboarding()
+        : false;
+
+    void this.onboardingService.launchSgcTour({ markCompletedOnExit: shouldMarkCompleted });
+  }
+
+  /**
+   * Opens the role-aware Frequently Asked Questions modal from the help menu.
+   */
+  openFaqModal(): void {
+    this.isFaqModalVisible.set(true);
+  }
+
+  /**
+   * Closes the Frequently Asked Questions modal.
+   */
+  closeFaqModal(): void {
+    this.isFaqModalVisible.set(false);
   }
 
   /**

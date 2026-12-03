@@ -14,6 +14,7 @@
     @if (canViewActions()) {
       <button
         id="btn-upload-document"
+        data-tour="repository-upload-btn"
         type="button"
         pButton
         class="btn-upload-document"
@@ -34,7 +35,7 @@
   }
 
   <!-- Data table -->
-  <div class="doc-list-table-card">
+  <div class="doc-list-table-card" data-tour="repository-table">
     <div class="flex justify-content-between align-items-center mb-2">
       <h2 class="text-xl font-semibold m-0">
         Listado Maestro de Documentos del Sistema de Gestión de Calidad
@@ -77,6 +78,7 @@
             <p-inputicon styleClass="pi pi-search" />
             <input
               id="input-doc-global-search"
+              data-tour="repository-search"
               pInputText
               pSize="small"
               type="text"
@@ -172,7 +174,7 @@
       </ng-template>
 
       <!-- Row body -->
-      <ng-template #body let-doc>
+      <ng-template #body let-doc let-rowIndex="rowIndex">
         <tr>
           <!-- Code -->
           <td>
@@ -340,6 +342,7 @@
               <!-- View -->
               <button
                 [id]="'btn-view-' + doc.id"
+                [attr.data-tour]="rowIndex === 0 ? 'document-read-eye' : null"
                 type="button"
                 pButton
                 class="p-button-info p-button-text p-button-rounded p-button-sm"

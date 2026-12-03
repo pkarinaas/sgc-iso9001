@@ -1,4 +1,4 @@
-import { Component, computed, inject, OnDestroy, OnInit, signal } from '@angular/core';
+import { Component, computed, effect, inject, OnDestroy, OnInit, signal } from '@angular/core';
 import { AsyncPipe } from '@angular/common';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { DialogModule } from 'primeng/dialog';
@@ -7,6 +7,7 @@ import { Subscription } from 'rxjs';
 import { TopbarComponent } from '../topbar/topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { InactivityService } from '../../services/inactivity.service';
+import { OnboardingService } from '../../services/onboarding.service';
 import { extractRoleNames } from '../../models/user.model';
 import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 
@@ -36,6 +37,10 @@ import { TermsModalComponent } from '../../../shared/components/terms-modal/term
 export class AppLayoutComponent implements OnInit, OnDestroy {
   readonly authService = inject(AuthService);
   private readonly inactivityService = inject(InactivityService);
+  private readonly onboardingService = inject(OnboardingService);
+
+  /** Prevents re-triggering the first-login onboarding tour within the same shell session. */
+  private hasAutoTriggeredOnboarding = false;
 
   /** Subscription to the inactivity warning visibility observable. */
   private warningSubscription?: Subscription;
@@ -64,6 +69,30 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
   /** Holds any Spanish error returned if persisting mandatory terms consent fails. */
   readonly termsErrorMessage = signal<string | null>(null);
+
+  /** Indicates whether the authenticated user has already completed or dismissed onboarding. */
+  readonly hasCompletedOnboarding = computed<boolean>(() =>
+    typeof this.authService.hasCompletedOnboarding === 'function'
+      ? this.authService.hasCompletedOnboarding()
+      : true,
+  );
+
+  constructor() {
+    effect(() => {
+      const currentUser =
+        typeof this.authService.currentUser === 'function' ? this.authService.currentUser() : null;
+      const requiresTerms = this.requiresTermsAcceptance();
+      const completedOnboarding = this.hasCompletedOnboarding();
+
+      if (this.hasAutoTriggeredOnboarding || !currentUser || requiresTerms || completedOnboarding) {
+        return;
+      }
+
+      this.hasAutoTriggeredOnboarding = true;
+      this.isSidebarVisible.set(true);
+      void this.onboardingService.launchSgcTour({ markCompletedOnExit: true });
+    });
+  }
 
   /**
    * Indicates whether the currently authenticated user holds the Administrator role.
@@ -140,6 +169,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   ngOnDestroy(): void {
     this.warningSubscription?.unsubscribe();
     this.inactivityService.stopMonitoring();
+    this.onboardingService.stopTour();
   }
 
   /**
@@ -167,6 +197,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
    * Signs the current user out and redirects to the login view.
    */
   async onLogout(): Promise<void> {
+    this.onboardingService.stopTour();
     this.inactivityService.stopMonitoring();
     await this.authService.signOut();
   }

@@ -1,0 +1,215 @@
+.faq-modal__header {
+  display: flex;
+  align-items: center;
+  gap: 0.875rem;
+}
+
+.faq-modal__header-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  background-color: #fff1f2;
+  color: #881337;
+  font-size: 1.25rem;
+  flex-shrink: 0;
+}
+
+.faq-modal__header-text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.2rem;
+}
+
+.faq-modal__title {
+  margin: 0;
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: #0f172a;
+  line-height: 1.25;
+}
+
+.faq-modal__subtitle {
+  margin: 0;
+  font-size: 0.825rem;
+  color: #64748b;
+  line-height: 1.35;
+}
+
+/* Scrollable FAQ body */
+.faq-modal__body {
+  max-height: 56vh;
+  overflow-y: auto;
+  padding-right: 0.25rem;
+}
+
+:host ::ng-deep .faq-modal__accordion {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+:host ::ng-deep .faq-modal__panel.p-accordionpanel {
+  border: 1px solid #e2e8f0;
+  border-radius: 0.625rem;
+  overflow: hidden;
+  background-color: #ffffff;
+}
+
+:host ::ng-deep .faq-modal__panel .p-accordionheader {
+  background-color: #ffffff;
+  color: #0f172a;
+  font-weight: 600;
+  font-size: 0.925rem;
+  padding: 0.9rem 1rem;
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+:host ::ng-deep .faq-modal__panel.p-accordionpanel-active .p-accordionheader {
+  color: #881337;
+  background-color: #fff8f9;
+}
+
+:host ::ng-deep .faq-modal__panel .p-accordioncontent-content {
+  background-color: #ffffff;
+  padding: 0.25rem 1rem 1rem;
+}
+
+.faq-modal__answer {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #334155;
+  line-height: 1.6;
+}
+
+/* Contact / Support panel */
+:host ::ng-deep .faq-modal__panel--contact.p-accordionpanel {
+  border-color: #fecdd3;
+  background-color: #fff1f2;
+}
+
+:host ::ng-deep .faq-modal__panel--contact .p-accordionheader {
+  background-color: #fff1f2;
+  color: #881337;
+}
+
+:host ::ng-deep .faq-modal__panel--contact .p-accordioncontent-content {
+  background-color: #fff1f2;
+}
+
+.faq-modal__contact-header {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.faq-modal__contact-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.85rem 1rem;
+  border-radius: 0.5rem;
+  background-color: #ffffff;
+  border: 1px solid #fecdd3;
+}
+
+.faq-modal__contact-text {
+  margin: 0;
+  font-size: 0.875rem;
+  color: #334155;
+  line-height: 1.6;
+}
+
+.faq-modal__contact-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.625rem;
+}
+
+.faq-modal__contact-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.5rem 0.9rem;
+  border: 1px solid #881337;
+  border-radius: 0.5rem;
+  background-color: #881337;
+  color: #ffffff;
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.25;
+  text-decoration: none;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease;
+}
+
+.faq-modal__contact-link:hover,
+.faq-modal__contact-link:focus-visible {
+  background-color: #6b0f2b;
+  border-color: #6b0f2b;
+  color: #ffffff;
+}
+
+.faq-modal__copy-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.5rem 0.9rem;
+  border-radius: 0.5rem;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 0.875rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.faq-modal__copy-btn:hover,
+.faq-modal__copy-btn:focus-visible {
+  border-color: #881337;
+  color: #881337;
+  background-color: #fff1f2;
+}
+
+.faq-modal__copy-btn--copied,
+.faq-modal__copy-btn--copied:hover,
+.faq-modal__copy-btn--copied:focus-visible {
+  background-color: #dcfce7;
+  border-color: #86efac;
+  color: #166534;
+}
+
+/* Footer */
+.faq-modal__footer {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  width: 100%;
+  border-top: 1px solid #e2e8f0;
+  padding-top: 1rem;
+}
+
+:host ::ng-deep .faq-modal__close-btn.p-button {
+  background-color: #881337;
+  border-color: #881337;
+  color: #ffffff;
+  font-weight: 600;
+}
+
+:host ::ng-deep .faq-modal__close-btn.p-button:not(:disabled):hover {
+  background-color: #9f1239;
+  border-color: #9f1239;
+}

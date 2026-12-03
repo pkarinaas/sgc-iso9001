@@ -22,6 +22,7 @@
     <div class="notification-bell-wrapper">
       <button
         id="btn-notifications"
+        data-tour="topbar-notifications"
         type="button"
         pButton
         icon="pi pi-bell"
@@ -57,7 +58,7 @@
         '--p-popover-background': '#ffffff',
         '--p-popover-border-color': '#f1e4e8',
         '--p-popover-border-radius': '12px',
-        '--p-popover-content-padding': '0'
+        '--p-popover-content-padding': '0',
       }"
       [pt]="{ content: { style: { padding: '0' } } }"
     >
@@ -110,6 +111,7 @@
     <!-- Help / Legal Menu Button & Dropdown -->
     <button
       id="btn-help"
+      data-tour="topbar-help"
       type="button"
       pButton
       icon="pi pi-question-circle"
@@ -134,19 +136,30 @@
         '--p-popover-background': '#ffffff',
         '--p-popover-border-color': '#e2e8f0',
         '--p-popover-border-radius': '10px',
-        '--p-popover-content-padding': '0.35rem'
+        '--p-popover-content-padding': '0.35rem',
       }"
     >
       <div class="help-menu" role="menu" aria-label="Menú de ayuda">
         <button
-          id="btn-help-guide"
+          id="btn-help-tour"
           type="button"
           role="menuitem"
           class="help-menu-item"
-          (click)="helpPopover.hide(); onHelpGuideClick()"
+          (click)="helpPopover.hide(); onStartInteractiveTour()"
+        >
+          <i class="pi pi-compass" aria-hidden="true"></i>
+          <span>Iniciar tutorial interactivo</span>
+        </button>
+
+        <button
+          id="btn-help-faq"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); openFaqModal()"
         >
           <i class="pi pi-question-circle" aria-hidden="true"></i>
-          <span>Guía de uso</span>
+          <span>Preguntas Frecuentes</span>
         </button>
 
         <button
@@ -157,7 +170,7 @@
           (click)="helpPopover.hide(); openTermsModal()"
         >
           <i class="pi pi-shield" aria-hidden="true"></i>
-          <span>Términos y Condiciones y Privacidad</span>
+          <span>Términos de Uso y Privacidad</span>
         </button>
       </div>
     </p-popover>
@@ -191,6 +204,14 @@
   </div>
 </header>
 
+@if (isFaqModalVisible()) {
+  <app-faq-modal
+    [visible]="isFaqModalVisible()"
+    (visibleChange)="isFaqModalVisible.set($event)"
+    (closed)="closeFaqModal()"
+  />
+}
+
 @if (isTermsModalVisible()) {
   <app-terms-modal
     [visible]="isTermsModalVisible()"
@@ -201,4 +222,3 @@
     (closed)="closeTermsModal()"
   />
 }
-

@@ -1,0 +1,113 @@
+<p-dialog
+  [visible]="visible"
+  (visibleChange)="onDialogVisibleChange($event)"
+  [modal]="true"
+  [closable]="true"
+  [closeOnEscape]="true"
+  [dismissableMask]="true"
+  [draggable]="false"
+  [resizable]="false"
+  appendTo="body"
+  [style]="{ width: '720px', 'max-width': '95vw' }"
+  styleClass="faq-modal-dialog"
+>
+  <ng-template #header>
+    <div class="faq-modal__header">
+      <div class="faq-modal__header-icon" aria-hidden="true">
+        <i class="pi pi-question-circle"></i>
+      </div>
+      <div class="faq-modal__header-text">
+        <h2 class="faq-modal__title" id="faq-modal-title">Preguntas Frecuentes</h2>
+        <p class="faq-modal__subtitle" id="faq-modal-subtitle">
+          Respuestas rápidas sobre el uso del SGC-ISO9001 según tu perfil.
+        </p>
+      </div>
+    </div>
+  </ng-template>
+
+  <div
+    class="faq-modal__body"
+    id="faq-modal-body"
+    tabindex="0"
+    aria-label="Listado de preguntas frecuentes y contacto de soporte"
+  >
+    <p-accordion
+      [value]="activePanel()"
+      (valueChange)="activePanel.set($event)"
+      styleClass="faq-modal__accordion"
+    >
+      @for (item of visibleFaqItems(); track item.id) {
+        <p-accordion-panel
+          [value]="item.id"
+          [attr.id]="'faq-panel-' + item.id"
+          class="faq-modal__panel"
+        >
+          <p-accordion-header>{{ item.question }}</p-accordion-header>
+          <p-accordion-content>
+            <p class="faq-modal__answer">{{ item.answer }}</p>
+          </p-accordion-content>
+        </p-accordion-panel>
+      }
+
+      <p-accordion-panel
+        [value]="contactPanelId"
+        id="faq-panel-contact"
+        class="faq-modal__panel faq-modal__panel--contact"
+      >
+        <p-accordion-header>
+          <span class="faq-modal__contact-header">
+            <i class="pi pi-envelope" aria-hidden="true"></i>
+            <span>Contáctanos — Soporte y Calidad</span>
+          </span>
+        </p-accordion-header>
+        <p-accordion-content>
+          <div class="faq-modal__contact-box" id="faq-contact-box">
+            <p class="faq-modal__contact-text">
+              ¿Tenés dudas sobre un procedimiento, sugerencias de mejora, reclamos o solicitudes de
+              desbloqueo de tu usuario? Escribinos directamente al equipo de Calidad y Soporte del
+              SGC:
+            </p>
+            <div class="faq-modal__contact-actions">
+              <a
+                id="faq-contact-email-link"
+                class="faq-modal__contact-link"
+                [href]="supportMailtoHref"
+                aria-label="Enviar correo de soporte al Área de Calidad"
+              >
+                <i class="pi pi-envelope" aria-hidden="true"></i>
+                <span>{{ supportEmail }}</span>
+              </a>
+
+              <button
+                id="btn-faq-copy-email"
+                type="button"
+                class="faq-modal__copy-btn"
+                [class.faq-modal__copy-btn--copied]="copiedEmail()"
+                aria-label="Copiar dirección de correo de soporte"
+                aria-live="polite"
+                (click)="copySupportEmail()"
+              >
+                <i [class]="copiedEmail() ? 'pi pi-check' : 'pi pi-copy'" aria-hidden="true"></i>
+                <span>{{ copiedEmail() ? 'Correo copiado' : 'Copiar correo' }}</span>
+              </button>
+            </div>
+          </div>
+        </p-accordion-content>
+      </p-accordion-panel>
+    </p-accordion>
+  </div>
+
+  <ng-template #footer>
+    <div class="faq-modal__footer">
+      <button
+        pButton
+        id="btn-faq-close"
+        type="button"
+        class="faq-modal__close-btn"
+        (click)="onClose()"
+      >
+        <span>Cerrar</span>
+      </button>
+    </div>
+  </ng-template>
+</p-dialog>
