@@ -292,7 +292,7 @@ export class OnboardingService {
         popover: {
           title: 'Centro de ayuda',
           description:
-            'Podés volver a iniciar este tutorial en cualquier momento o consultar los Términos de Uso desde este menú.',
+            'Podés volver a iniciar este tutorial, consultar las Preguntas Frecuentes o revisar los Términos de Uso desde este menú.',
           side: 'bottom',
           align: 'end',
         },

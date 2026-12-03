@@ -375,7 +375,7 @@ describe('TopbarComponent', () => {
       expect(helpSpy).toHaveBeenCalledOnce();
     });
 
-    it('should open help dropdown menu in exact order, launch tour on click, and preserve readonly TermsModalComponent', async () => {
+    it('should open help dropdown menu in exact order, launch tour/FAQ modal on click, and preserve readonly TermsModalComponent', async () => {
       authServiceMock.currentUser.set({
         ...mockUser,
         terms_accepted_at: '2026-12-01T14:20:00.000Z',
@@ -391,12 +391,19 @@ describe('TopbarComponent', () => {
       fixture.detectChanges();
 
       const menuItems = Array.from(document.querySelectorAll('.help-menu-item'));
-      expect(menuItems.map((el) => el.id)).toEqual(['btn-help-tour', 'btn-help-terms']);
+      expect(menuItems.map((el) => el.id)).toEqual([
+        'btn-help-tour',
+        'btn-help-faq',
+        'btn-help-terms',
+      ]);
 
       const tourItem = document.querySelector('#btn-help-tour') as HTMLButtonElement | null;
+      const faqItem = document.querySelector('#btn-help-faq') as HTMLButtonElement | null;
       const termsItem = document.querySelector('#btn-help-terms') as HTMLButtonElement | null;
       expect(tourItem?.textContent).toContain('Iniciar tutorial interactivo');
       expect(tourItem?.querySelector('.pi-compass')).toBeTruthy();
+      expect(faqItem?.textContent).toContain('Preguntas Frecuentes');
+      expect(faqItem?.querySelector('.pi-question-circle')).toBeTruthy();
       expect(termsItem?.textContent).toContain('Términos de Uso y Privacidad');
       expect(termsItem?.querySelector('.pi-shield')).toBeTruthy();
 
@@ -405,6 +412,17 @@ describe('TopbarComponent', () => {
       expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
         markCompletedOnExit: false,
       });
+
+      // Open FAQ modal from help menu
+      faqItem?.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component.isFaqModalVisible()).toBe(true);
+      expect(document.body.querySelector('#faq-modal-body')).toBeTruthy();
+      component.closeFaqModal();
+      fixture.detectChanges();
+      expect(component.isFaqModalVisible()).toBe(false);
 
       // Re-open menu when onboarding not completed and sidebar collapsed -> expands sidebar & persists on exit
       authServiceMock.hasCompletedOnboarding.set(false);

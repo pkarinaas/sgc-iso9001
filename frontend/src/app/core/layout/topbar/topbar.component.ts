@@ -18,6 +18,7 @@ import { NotificationService, type AppNotification } from '../../services/notifi
 import { OnboardingService } from '../../services/onboarding.service';
 import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.model';
 import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
+import { FaqModalComponent } from '../../../shared/components/faq-modal/faq-modal.component';
 
 /**
  * TopbarComponent provides the global header bar for authenticated views.
@@ -29,7 +30,15 @@ import { TermsModalComponent } from '../../../shared/components/terms-modal/term
 @Component({
   selector: 'app-topbar',
   standalone: true,
-  imports: [CommonModule, DatePipe, ButtonDirective, Tooltip, PopoverModule, TermsModalComponent],
+  imports: [
+    CommonModule,
+    DatePipe,
+    ButtonDirective,
+    Tooltip,
+    PopoverModule,
+    TermsModalComponent,
+    FaqModalComponent,
+  ],
   templateUrl: './topbar.component.html',
   styleUrl: './topbar.component.css',
 })
@@ -68,6 +77,9 @@ export class TopbarComponent implements OnInit {
 
   /** Controls visibility of the read-only Terms & Conditions and Privacy Policy modal. */
   readonly isTermsModalVisible = signal<boolean>(false);
+
+  /** Controls visibility of the role-aware Frequently Asked Questions modal. */
+  readonly isFaqModalVisible = signal<boolean>(false);
 
   /** Recorded acceptance timestamp displayed inside the read-only terms modal. */
   readonly termsAcceptedAt = computed<string | null>(() => {
@@ -230,6 +242,20 @@ export class TopbarComponent implements OnInit {
         : false;
 
     void this.onboardingService.launchSgcTour({ markCompletedOnExit: shouldMarkCompleted });
+  }
+
+  /**
+   * Opens the role-aware Frequently Asked Questions modal from the help menu.
+   */
+  openFaqModal(): void {
+    this.isFaqModalVisible.set(true);
+  }
+
+  /**
+   * Closes the Frequently Asked Questions modal.
+   */
+  closeFaqModal(): void {
+    this.isFaqModalVisible.set(false);
   }
 
   /**

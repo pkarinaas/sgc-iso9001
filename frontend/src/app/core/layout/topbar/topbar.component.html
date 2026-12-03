@@ -152,6 +152,17 @@
         </button>
 
         <button
+          id="btn-help-faq"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); openFaqModal()"
+        >
+          <i class="pi pi-question-circle" aria-hidden="true"></i>
+          <span>Preguntas Frecuentes</span>
+        </button>
+
+        <button
           id="btn-help-terms"
           type="button"
           role="menuitem"
@@ -192,6 +203,14 @@
     </div>
   </div>
 </header>
+
+@if (isFaqModalVisible()) {
+  <app-faq-modal
+    [visible]="isFaqModalVisible()"
+    (visibleChange)="isFaqModalVisible.set($event)"
+    (closed)="closeFaqModal()"
+  />
+}
 
 @if (isTermsModalVisible()) {
   <app-terms-modal
