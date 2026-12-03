@@ -7,6 +7,7 @@ import { signal } from '@angular/core';
 import { AppLayoutComponent } from './app-layout.component';
 import { AuthService } from '../../services/auth.service';
 import { InactivityService } from '../../services/inactivity.service';
+import { OnboardingService } from '../../services/onboarding.service';
 import type { User } from '../../models/user.model';
 
 describe('AppLayoutComponent', () => {
@@ -20,9 +21,15 @@ describe('AppLayoutComponent', () => {
     getUserRole: ReturnType<typeof vi.fn>;
     hasRole: ReturnType<typeof vi.fn>;
     requiresTermsAcceptance: ReturnType<typeof signal<boolean>>;
+    hasCompletedOnboarding: ReturnType<typeof signal<boolean>>;
     userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
     currentUser: ReturnType<typeof signal<Partial<User> | null>>;
+  };
+  let onboardingServiceMock: {
+    isTourActive: ReturnType<typeof signal<boolean>>;
+    launchSgcTour: ReturnType<typeof vi.fn>;
+    stopTour: ReturnType<typeof vi.fn>;
   };
   let warningSubject: BehaviorSubject<boolean>;
   let inactivityServiceMock: {
@@ -37,6 +44,7 @@ describe('AppLayoutComponent', () => {
 
     const userRolesSignal = signal<string[]>(['ADMIN']);
     const requiresTermsSignal = signal<boolean>(false);
+    const hasCompletedOnboardingSignal = signal<boolean>(true);
     authServiceMock = {
       signOut: vi.fn().mockResolvedValue(undefined),
       acceptTermsAndConditions: vi.fn().mockImplementation(async () => {
@@ -46,6 +54,7 @@ describe('AppLayoutComponent', () => {
       getUserRole: vi.fn().mockResolvedValue('ADMIN'),
       hasRole: vi.fn((role: string) => userRolesSignal().includes(role.toUpperCase())),
       requiresTermsAcceptance: requiresTermsSignal,
+      hasCompletedOnboarding: hasCompletedOnboardingSignal,
       getCurrentUserProfile: vi.fn().mockResolvedValue({
         id: 'usr-123',
         full_name: 'Juan Pérez',
@@ -75,6 +84,12 @@ describe('AppLayoutComponent', () => {
       extendSession: vi.fn(),
     };
 
+    onboardingServiceMock = {
+      isTourActive: signal<boolean>(false),
+      launchSgcTour: vi.fn().mockResolvedValue(undefined),
+      stopTour: vi.fn(),
+    };
+
     await TestBed.configureTestingModule({
       imports: [AppLayoutComponent],
       providers: [
@@ -87,6 +102,10 @@ describe('AppLayoutComponent', () => {
         {
           provide: InactivityService,
           useValue: inactivityServiceMock,
+        },
+        {
+          provide: OnboardingService,
+          useValue: onboardingServiceMock,
         },
       ],
     }).compileComponents();
@@ -355,6 +374,57 @@ describe('AppLayoutComponent', () => {
       await component.onDeclineTermsLogout();
       expect(inactivityServiceMock.stopMonitoring).toHaveBeenCalled();
       expect(authServiceMock.signOut).toHaveBeenCalledOnce();
+    });
+  });
+
+  describe('Automatic First-Login Onboarding Tour Trigger', () => {
+    it('should attach data-tour="sidebar-nav" on the sidebar navigation container', () => {
+      const navEl = fixture.nativeElement.querySelector('aside nav[data-tour="sidebar-nav"]');
+      expect(navEl).toBeTruthy();
+    });
+
+    it('should not auto-trigger the tour when hasCompletedOnboarding is true', () => {
+      expect(onboardingServiceMock.launchSgcTour).not.toHaveBeenCalled();
+    });
+
+    it('should wait until requiresTermsAcceptance becomes false before auto-triggering the tour once', async () => {
+      fixture.destroy();
+      authServiceMock.requiresTermsAcceptance.set(true);
+      authServiceMock.hasCompletedOnboarding.set(false);
+      onboardingServiceMock.launchSgcTour.mockClear();
+
+      fixture = TestBed.createComponent(AppLayoutComponent);
+      component = fixture.componentInstance;
+      fixture.detectChanges();
+
+      // Blocked while Terms & Conditions modal is active
+      expect(onboardingServiceMock.launchSgcTour).not.toHaveBeenCalled();
+
+      // Accepting Terms clears requiresTermsAcceptance -> tour launches once
+      await component.onAcceptTerms();
+      fixture.detectChanges();
+
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledTimes(1);
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
+        markCompletedOnExit: true,
+      });
+
+      // Subsequent signal changes in the same session do not re-trigger automatically
+      authServiceMock.currentUser.set({
+        ...authServiceMock.currentUser()!,
+        full_name: 'Updated Name',
+      });
+      fixture.detectChanges();
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledTimes(1);
+    });
+
+    it('should stop any active onboarding tour on ngOnDestroy and logout', async () => {
+      component.ngOnDestroy();
+      expect(onboardingServiceMock.stopTour).toHaveBeenCalled();
+
+      onboardingServiceMock.stopTour.mockClear();
+      await component.onLogout();
+      expect(onboardingServiceMock.stopTour).toHaveBeenCalledOnce();
     });
   });
 });

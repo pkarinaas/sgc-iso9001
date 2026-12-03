@@ -2222,5 +2222,28 @@ describe('DocumentListComponent', () => {
         );
       });
     });
+
+    describe('Onboarding tour data-tour anchors', () => {
+      it('should render repository-table, repository-search, repository-upload-btn when permitted, and document-read-eye exclusively on the first row', () => {
+        component.currentUserRole = 'EDITOR';
+        mockDocumentService.documents.set([...mockDocuments]);
+        fixture.detectChanges();
+
+        const compiled = fixture.nativeElement as HTMLElement;
+        expect(compiled.querySelector('[data-tour="repository-table"]')).toBeTruthy();
+        expect(compiled.querySelector('input[data-tour="repository-search"]')).toBeTruthy();
+        expect(
+          compiled.querySelector('#btn-upload-document[data-tour="repository-upload-btn"]'),
+        ).toBeTruthy();
+
+        const eyeAnchors = compiled.querySelectorAll('[data-tour="document-read-eye"]');
+        expect(eyeAnchors).toHaveLength(1);
+        expect(eyeAnchors[0].id).toBe(`btn-view-${mockDocuments[0].id}`);
+
+        component.currentUserRole = 'READER';
+        fixture.detectChanges();
+        expect(compiled.querySelector('[data-tour="repository-upload-btn"]')).toBeNull();
+      });
+    });
   });
 });

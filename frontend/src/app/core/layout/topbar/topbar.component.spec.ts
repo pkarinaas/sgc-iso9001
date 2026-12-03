@@ -5,6 +5,7 @@ import { computed, signal } from '@angular/core';
 import { TopbarComponent } from './topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
+import { OnboardingService } from '../../services/onboarding.service';
 import type { User } from '../../models/user.model';
 
 describe('TopbarComponent', () => {
@@ -28,9 +29,14 @@ describe('TopbarComponent', () => {
 
   let authServiceMock: {
     getCurrentUserProfile: ReturnType<typeof vi.fn>;
+    hasCompletedOnboarding: ReturnType<typeof signal<boolean>>;
     userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
     currentUser: ReturnType<typeof signal<User | null>>;
+  };
+
+  let onboardingServiceMock: {
+    launchSgcTour: ReturnType<typeof vi.fn>;
   };
 
   let notificationServiceMock: {
@@ -70,9 +76,14 @@ describe('TopbarComponent', () => {
   beforeEach(async () => {
     authServiceMock = {
       getCurrentUserProfile: vi.fn().mockResolvedValue({ ...mockUser }),
+      hasCompletedOnboarding: signal(true),
       userRoles: signal(['ADMIN']),
       userRole: signal('ADMIN'),
       currentUser: signal({ ...mockUser }),
+    };
+
+    onboardingServiceMock = {
+      launchSgcTour: vi.fn().mockResolvedValue(undefined),
     };
 
     const notificationsSignal = signal<AppNotification[]>([]);
@@ -94,6 +105,10 @@ describe('TopbarComponent', () => {
         {
           provide: NotificationService,
           useValue: notificationServiceMock,
+        },
+        {
+          provide: OnboardingService,
+          useValue: onboardingServiceMock,
         },
       ],
     }).compileComponents();
@@ -250,6 +265,7 @@ describe('TopbarComponent', () => {
     describe('Notifications popover', () => {
       it('should open popover on bell click and render empty state when there are no notifications', async () => {
         const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
+        expect(bellBtn.getAttribute('data-tour')).toBe('topbar-notifications');
         bellBtn.click();
         fixture.detectChanges();
         await fixture.whenStable();
@@ -359,7 +375,7 @@ describe('TopbarComponent', () => {
       expect(helpSpy).toHaveBeenCalledOnce();
     });
 
-    it('should open help dropdown menu and launch readonly TermsModalComponent with accepted metadata', async () => {
+    it('should open help dropdown menu in exact order, launch tour on click, and preserve readonly TermsModalComponent', async () => {
       authServiceMock.currentUser.set({
         ...mockUser,
         terms_accepted_at: '2026-12-01T14:20:00.000Z',
@@ -368,15 +384,39 @@ describe('TopbarComponent', () => {
       fixture.detectChanges();
 
       const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      expect(helpBtn.getAttribute('data-tour')).toBe('topbar-help');
       helpBtn.click();
       fixture.detectChanges();
       await fixture.whenStable();
       fixture.detectChanges();
 
-      const guideItem = document.querySelector('#btn-help-guide') as HTMLButtonElement | null;
+      const menuItems = Array.from(document.querySelectorAll('.help-menu-item'));
+      expect(menuItems.map((el) => el.id)).toEqual(['btn-help-tour', 'btn-help-terms']);
+
+      const tourItem = document.querySelector('#btn-help-tour') as HTMLButtonElement | null;
       const termsItem = document.querySelector('#btn-help-terms') as HTMLButtonElement | null;
-      expect(guideItem?.textContent).toContain('Guía de uso');
-      expect(termsItem?.textContent).toContain('Términos y Condiciones y Privacidad');
+      expect(tourItem?.textContent).toContain('Iniciar tutorial interactivo');
+      expect(tourItem?.querySelector('.pi-compass')).toBeTruthy();
+      expect(termsItem?.textContent).toContain('Términos de Uso y Privacidad');
+      expect(termsItem?.querySelector('.pi-shield')).toBeTruthy();
+
+      tourItem?.click();
+      fixture.detectChanges();
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
+        markCompletedOnExit: false,
+      });
+
+      // Re-open menu when onboarding not completed and sidebar collapsed -> expands sidebar & persists on exit
+      authServiceMock.hasCompletedOnboarding.set(false);
+      fixture.componentRef.setInput('isSidebarVisible', false);
+      fixture.detectChanges();
+      const toggleSpy = vi.spyOn(component.toggleSidebar, 'emit');
+
+      component.onStartInteractiveTour();
+      expect(toggleSpy).toHaveBeenCalledOnce();
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
+        markCompletedOnExit: true,
+      });
 
       termsItem?.click();
       fixture.detectChanges();

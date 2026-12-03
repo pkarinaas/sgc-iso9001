@@ -15,6 +15,7 @@ import { Tooltip } from 'primeng/tooltip';
 import { PopoverModule } from 'primeng/popover';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
+import { OnboardingService } from '../../services/onboarding.service';
 import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.model';
 import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 
@@ -35,6 +36,7 @@ import { TermsModalComponent } from '../../../shared/components/terms-modal/term
 export class TopbarComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly notificationService = inject(NotificationService);
+  private readonly onboardingService = inject(OnboardingService);
   private readonly cdr = inject(ChangeDetectorRef);
 
   /** Expose unread notifications count signal from NotificationService. */
@@ -212,6 +214,22 @@ export class TopbarComponent implements OnInit {
    */
   onHelpGuideClick(): void {
     this.help.emit();
+  }
+
+  /**
+   * Launches the interactive SGC onboarding tour from the help menu.
+   */
+  onStartInteractiveTour(): void {
+    if (!this.isSidebarVisible) {
+      this.toggleSidebar.emit();
+    }
+
+    const shouldMarkCompleted =
+      typeof this.authService.hasCompletedOnboarding === 'function'
+        ? !this.authService.hasCompletedOnboarding()
+        : false;
+
+    void this.onboardingService.launchSgcTour({ markCompletedOnExit: shouldMarkCompleted });
   }
 
   /**
