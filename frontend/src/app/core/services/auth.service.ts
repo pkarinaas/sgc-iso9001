@@ -134,6 +134,11 @@ export class AuthService {
     return !user.terms_accepted_at || user.terms_version !== CURRENT_TERMS_VERSION;
   });
 
+  /** Whether the current authenticated user has completed or dismissed the onboarding tour. */
+  readonly hasCompletedOnboarding = computed<boolean>(
+    () => this._currentUser()?.has_completed_onboarding === true,
+  );
+
   /**
    * Promise that resolves once the initial `getSession()` call completes.
    */
@@ -357,7 +362,7 @@ export class AuthService {
         supabase
           .from('users')
           .select(
-            'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version',
+            'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version, has_completed_onboarding',
           )
           .eq('id', session.user.id)
           .single(),
@@ -371,11 +376,13 @@ export class AuthService {
       }
 
       const rawUser = userResult.data as unknown as User;
+      const hasCompletedOnboarding = rawUser.has_completed_onboarding === true;
       if (rawUser.is_active !== true) {
         this._currentUser.set(null);
         this._userRoles.set([]);
         return {
           ...rawUser,
+          has_completed_onboarding: hasCompletedOnboarding,
           roles: null,
           user_roles: [],
           roleNames: [],
@@ -394,6 +401,7 @@ export class AuthService {
 
       const profile: User = {
         ...rawUser,
+        has_completed_onboarding: hasCompletedOnboarding,
         roles: legacyRole,
         user_roles: userRoles,
         roleNames,
@@ -669,6 +677,36 @@ export class AuthService {
         throw err;
       }
       throw new Error(TERMS_ACCEPTANCE_ERROR_MESSAGE, { cause: err });
+    }
+  }
+
+  /**
+   * Persists onboarding completion for the authenticated user via the
+   * `complete_onboarding` RPC and updates the in-memory profile Signal
+   * without disrupting the UI if the request fails.
+   */
+  async completeOnboarding(): Promise<void> {
+    try {
+      const { data, error } = await supabase.rpc('complete_onboarding');
+
+      if (error) {
+        console.error('Error completing onboarding tour:', error);
+        return;
+      }
+
+      const payload = data as { has_completed_onboarding?: boolean } | null;
+      const completed = payload?.has_completed_onboarding ?? true;
+
+      this._currentUser.update((user) =>
+        user
+          ? {
+              ...user,
+              has_completed_onboarding: completed,
+            }
+          : user,
+      );
+    } catch (err) {
+      console.error('Unexpected error completing onboarding tour:', err);
     }
   }
 

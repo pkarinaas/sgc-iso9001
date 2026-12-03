@@ -57,7 +57,7 @@
         '--p-popover-background': '#ffffff',
         '--p-popover-border-color': '#f1e4e8',
         '--p-popover-border-radius': '12px',
-        '--p-popover-content-padding': '0'
+        '--p-popover-content-padding': '0',
       }"
       [pt]="{ content: { style: { padding: '0' } } }"
     >
@@ -134,7 +134,7 @@
         '--p-popover-background': '#ffffff',
         '--p-popover-border-color': '#e2e8f0',
         '--p-popover-border-radius': '10px',
-        '--p-popover-content-padding': '0.35rem'
+        '--p-popover-content-padding': '0.35rem',
       }"
     >
       <div class="help-menu" role="menu" aria-label="Menú de ayuda">
@@ -157,7 +157,7 @@
           (click)="helpPopover.hide(); openTermsModal()"
         >
           <i class="pi pi-shield" aria-hidden="true"></i>
-          <span>Términos y Condiciones y Privacidad</span>
+          <span>Términos de Uso y Privacidad</span>
         </button>
       </div>
     </p-popover>
@@ -201,4 +201,3 @@
     (closed)="closeTermsModal()"
   />
 }
-

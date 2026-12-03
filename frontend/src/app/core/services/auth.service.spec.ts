@@ -167,7 +167,7 @@ describe('AuthService & Multi-Role Helpers', () => {
     const profile = await service.getCurrentUserProfile();
 
     expect(usersSelectSpy).toHaveBeenCalledWith(
-      'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version',
+      'id, email, full_name, role_id, is_active, created_at, assigned_processes, terms_accepted_at, terms_version, has_completed_onboarding',
     );
     expect(userRolesSelectSpy).toHaveBeenCalledWith('role_id, roles(id, name)');
     expect(profile?.roleNames).toEqual(['APPROVER', 'REVIEWER']);
@@ -756,6 +756,116 @@ describe('AuthService & Multi-Role Helpers', () => {
       await expect(service.acceptTermsAndConditions()).rejects.toThrow(
         TERMS_ACCEPTANCE_ERROR_MESSAGE,
       );
+    });
+  });
+
+  describe('Onboarding flag & completeOnboarding', () => {
+    it('should default hasCompletedOnboarding to false when omitted or false and reflect true when loaded', async () => {
+      // Omitted column -> defaults to false
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      const profileDefault = await service.getCurrentUserProfile(true);
+      expect(profileDefault?.has_completed_onboarding).toBe(false);
+      expect(service.hasCompletedOnboarding()).toBe(false);
+
+      // Explicitly completed -> true
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            has_completed_onboarding: true,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      const profileCompleted = await service.getCurrentUserProfile(true);
+      expect(profileCompleted?.has_completed_onboarding).toBe(true);
+      expect(service.hasCompletedOnboarding()).toBe(true);
+    });
+
+    it('should call complete_onboarding RPC and update in-memory user signals immediately', async () => {
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            has_completed_onboarding: false,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      expect(service.hasCompletedOnboarding()).toBe(false);
+
+      const rpcSpy = vi.spyOn(supabase, 'rpc').mockResolvedValueOnce({
+        data: { has_completed_onboarding: true },
+        error: null,
+      } as never);
+
+      await service.completeOnboarding();
+
+      expect(rpcSpy).toHaveBeenCalledWith('complete_onboarding');
+      expect(service.currentUser()?.has_completed_onboarding).toBe(true);
+      expect(service.hasCompletedOnboarding()).toBe(true);
+    });
+
+    it('should handle RPC errors and exceptions gracefully without crashing or flipping state', async () => {
+      mockSupabaseTables({
+        users: {
+          data: {
+            id: 'usr-123',
+            email: 'usuario@empresa.com',
+            full_name: 'María López',
+            role_id: 5,
+            is_active: true,
+            created_at: '2026-11-20T10:00:00Z',
+            assigned_processes: ['calidad'],
+            has_completed_onboarding: false,
+          },
+        },
+        user_roles: { data: [{ role_id: 5, roles: { id: 5, name: 'READER' } }] },
+      });
+
+      await service.getCurrentUserProfile(true);
+      const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+      vi.spyOn(supabase, 'rpc').mockResolvedValueOnce({
+        data: null,
+        error: { message: 'RPC error' },
+      } as never);
+      await expect(service.completeOnboarding()).resolves.toBeUndefined();
+      expect(service.hasCompletedOnboarding()).toBe(false);
+      expect(errorSpy).toHaveBeenCalled();
+
+      vi.spyOn(supabase, 'rpc').mockRejectedValueOnce(new Error('Network offline'));
+      await expect(service.completeOnboarding()).resolves.toBeUndefined();
+      expect(service.hasCompletedOnboarding()).toBe(false);
     });
   });
 });
