@@ -16,6 +16,7 @@ import { PopoverModule } from 'primeng/popover';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
 import { OnboardingService } from '../../services/onboarding.service';
+import { PwaInstallService } from '../../services/pwa-install.service';
 import { extractRoleNames, formatRoleLabel, type User } from '../../models/user.model';
 import { TermsModalComponent } from '../../../shared/components/terms-modal/terms-modal.component';
 import { FaqModalComponent } from '../../../shared/components/faq-modal/faq-modal.component';
@@ -46,7 +47,11 @@ export class TopbarComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly notificationService = inject(NotificationService);
   private readonly onboardingService = inject(OnboardingService);
+  private readonly pwaInstallService = inject(PwaInstallService);
   private readonly cdr = inject(ChangeDetectorRef);
+
+  /** True when the browser has a deferred PWA installation prompt available. */
+  readonly canInstallPwa = this.pwaInstallService.canInstall;
 
   /** Expose unread notifications count signal from NotificationService. */
   readonly unreadCount = this.notificationService.unreadCount;
@@ -256,6 +261,13 @@ export class TopbarComponent implements OnInit {
    */
   closeFaqModal(): void {
     this.isFaqModalVisible.set(false);
+  }
+
+  /**
+   * Triggers the browser's deferred PWA installation prompt when available.
+   */
+  onInstallPwa(): void {
+    void this.pwaInstallService.promptInstall();
   }
 
   /**

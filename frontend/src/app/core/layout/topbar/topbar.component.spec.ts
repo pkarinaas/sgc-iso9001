@@ -6,6 +6,7 @@ import { TopbarComponent } from './topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
 import { OnboardingService } from '../../services/onboarding.service';
+import { PwaInstallService } from '../../services/pwa-install.service';
 import type { User } from '../../models/user.model';
 
 describe('TopbarComponent', () => {
@@ -37,6 +38,11 @@ describe('TopbarComponent', () => {
 
   let onboardingServiceMock: {
     launchSgcTour: ReturnType<typeof vi.fn>;
+  };
+
+  let pwaInstallServiceMock: {
+    canInstall: ReturnType<typeof signal<boolean>>;
+    promptInstall: ReturnType<typeof vi.fn>;
   };
 
   let notificationServiceMock: {
@@ -86,6 +92,11 @@ describe('TopbarComponent', () => {
       launchSgcTour: vi.fn().mockResolvedValue(undefined),
     };
 
+    pwaInstallServiceMock = {
+      canInstall: signal(false),
+      promptInstall: vi.fn().mockResolvedValue(true),
+    };
+
     const notificationsSignal = signal<AppNotification[]>([]);
     notificationServiceMock = {
       notifications: notificationsSignal,
@@ -109,6 +120,10 @@ describe('TopbarComponent', () => {
         {
           provide: OnboardingService,
           useValue: onboardingServiceMock,
+        },
+        {
+          provide: PwaInstallService,
+          useValue: pwaInstallServiceMock,
         },
       ],
     }).compileComponents();
@@ -445,6 +460,28 @@ describe('TopbarComponent', () => {
       expect(document.body.querySelector('#terms-accepted-badge')?.textContent).toContain(
         'Aceptado el 01/12/2026 · Versión 1.0',
       );
+    });
+
+    it('should show "Instalar aplicación" in help menu only when PWA installation is available and invoke promptInstall on click', async () => {
+      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      helpBtn.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(document.querySelector('#btn-help-install-pwa')).toBeNull();
+
+      pwaInstallServiceMock.canInstall.set(true);
+      fixture.detectChanges();
+
+      const installBtn = document.querySelector('#btn-help-install-pwa') as HTMLButtonElement | null;
+      expect(installBtn).toBeTruthy();
+      expect(installBtn?.textContent).toContain('Instalar aplicación');
+      expect(installBtn?.querySelector('.pi-download')).toBeTruthy();
+
+      installBtn?.click();
+      fixture.detectChanges();
+      expect(pwaInstallServiceMock.promptInstall).toHaveBeenCalledOnce();
     });
   });
 

@@ -172,6 +172,19 @@
           <i class="pi pi-shield" aria-hidden="true"></i>
           <span>Términos de Uso y Privacidad</span>
         </button>
+
+        @if (canInstallPwa()) {
+          <button
+            id="btn-help-install-pwa"
+            type="button"
+            role="menuitem"
+            class="help-menu-item"
+            (click)="helpPopover.hide(); onInstallPwa()"
+          >
+            <i class="pi pi-download" aria-hidden="true"></i>
+            <span>Instalar aplicación</span>
+          </button>
+        }
       </div>
     </p-popover>
 
