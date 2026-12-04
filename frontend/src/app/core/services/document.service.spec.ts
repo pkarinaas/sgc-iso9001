@@ -696,6 +696,55 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       expect(updateMock).toHaveBeenCalledWith({ status: 'REVIEWED' });
       expect(eqMock).toHaveBeenCalledWith('id', '101');
     });
+
+    it('should send only status when returning a document to DRAFT (REVIEWED -> DRAFT)', async () => {
+      const eqMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateMock = vi.fn().mockReturnValue({ eq: eqMock });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        update: updateMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.updateDocumentStatus('101', 'DRAFT');
+
+      expect(updateMock).toHaveBeenCalledWith({ status: 'DRAFT' });
+      expect(eqMock).toHaveBeenCalledWith('id', '101');
+    });
+
+    it('should send only terminal status when transitioning to OBSOLETE or DISCONTINUED', async () => {
+      const eqObsoleteMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateObsoleteMock = vi.fn().mockReturnValue({ eq: eqObsoleteMock });
+      const eqDiscontinuedMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateDiscontinuedMock = vi.fn().mockReturnValue({ eq: eqDiscontinuedMock });
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce({ update: updateObsoleteMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          update: updateDiscontinuedMock,
+        } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.updateDocumentStatus('101', 'OBSOLETE');
+      await service.updateDocumentStatus('102', 'DISCONTINUED');
+
+      expect(updateObsoleteMock).toHaveBeenCalledWith({ status: 'OBSOLETE' });
+      expect(eqObsoleteMock).toHaveBeenCalledWith('id', '101');
+      expect(updateDiscontinuedMock).toHaveBeenCalledWith({ status: 'DISCONTINUED' });
+      expect(eqDiscontinuedMock).toHaveBeenCalledWith('id', '102');
+    });
+
+    it('should propagate a translated Spanish error when Supabase update fails', async () => {
+      const eqMock = vi.fn().mockResolvedValueOnce({
+        error: { message: 'new row violates row-level security policy' },
+      });
+      const updateMock = vi.fn().mockReturnValue({ eq: eqMock });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        update: updateMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.updateDocumentStatus('101', 'APPROVED')).rejects.toThrow(
+        'Error al actualizar el estado del documento:',
+      );
+    });
   });
 
   describe('getDriveSyncStatus & updateLocalDriveSyncState', () => {

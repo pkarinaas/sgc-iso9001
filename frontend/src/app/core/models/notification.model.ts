@@ -7,6 +7,9 @@ export type NotificationType =
   | 'APPROVAL_REQUIRED'
   | 'DOCUMENT_APPROVED'
   | 'READ_RECEIPT_REQUIRED'
+  | 'REVIEW_REMINDER'
+  | 'APPROVAL_REMINDER'
+  | 'READ_REMINDER'
   | string;
 
 export interface AppNotification {
