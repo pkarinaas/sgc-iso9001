@@ -41,7 +41,6 @@
         Listado Maestro de Documentos del Sistema de Gestión de Calidad
       </h2>
       <div>
-        <p-menu #exportMenu [popup]="true" [model]="exportMenuItems"></p-menu>
         <button
           id="btn-export-menu"
           type="button"
@@ -54,6 +53,13 @@
         >
           <i class="pi pi-download" pButtonIcon></i>
         </button>
+        <p-menu
+          #exportMenu
+          [popup]="true"
+          [model]="exportMenuItems"
+          appendTo="body"
+          [style]="{ maxWidth: 'calc(100vw - 2rem)' }"
+        ></p-menu>
       </div>
     </div>
 
@@ -716,12 +722,26 @@
   [(visible)]="isPdfViewerVisible"
   [modal]="true"
   [maximizable]="true"
-  [style]="{ width: '90vw' }"
+  [style]="{ width: '95vw', 'max-width': '1100px' }"
   header="Visor de Documentos"
   [closable]="true"
   (onHide)="closePdfViewer()"
 >
   @if (currentPdfUrl) {
+    <div class="pdf-viewer-fallback-bar">
+      <a
+        id="link-open-doc-pdf-new-tab"
+        [href]="currentPdfUrl"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="pdf-viewer-open-tab-link"
+        aria-label="Abrir PDF en nueva pestaña"
+      >
+        <i class="pi pi-external-link" aria-hidden="true"></i>
+        <span>Abrir PDF en nueva pestaña</span>
+      </a>
+    </div>
+
     <ngx-extended-pdf-viewer
       [src]="currentPdfUrl"
       [textLayer]="true"
@@ -735,7 +755,7 @@
       [showSecondaryToolbarButton]="false"
       [showEditorButtons]="false"
       [enablePrint]="false"
-      [height]="'80vh'"
+      [height]="'70vh'"
     ></ngx-extended-pdf-viewer>
   }
 </p-dialog>

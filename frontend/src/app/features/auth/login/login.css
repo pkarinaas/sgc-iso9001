@@ -191,3 +191,9 @@
   color: #881337;
   text-decoration: underline;
 }
+
+@media (max-width: 480px) {
+  .login-card__header {
+    padding: 1.5rem 1.25rem 0;
+  }
+}

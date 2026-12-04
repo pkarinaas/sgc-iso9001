@@ -1,5 +1,5 @@
 import { Component, computed, effect, inject, OnDestroy, OnInit, signal } from '@angular/core';
-import { AsyncPipe } from '@angular/common';
+import { AsyncPipe, DOCUMENT } from '@angular/common';
 import { RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { DialogModule } from 'primeng/dialog';
 import { ButtonDirective } from 'primeng/button';
@@ -13,11 +13,13 @@ import { TermsModalComponent } from '../../../shared/components/terms-modal/term
 
 /**
  * AppLayoutComponent serves as the primary application layout for authenticated views.
- * It provides a collapsible lateral sidebar with navigation and session controls,
- * a global Topbar hosting user profile info and header actions,
- * a dynamic main content area hosting the routed views via RouterOutlet,
+ * It provides a collapsible lateral sidebar on desktop viewports, a fixed mobile bottom
+ * navigation bar on narrow viewports (<= 768px), a global Topbar hosting user profile info
+ * and header actions, a dynamic main content area hosting the routed views via RouterOutlet,
  * and an inactivity warning modal dialog to prevent unexpected session terminations.
  */
+const MOBILE_BREAKPOINT_PX = 768;
+
 @Component({
   selector: 'app-layout',
   standalone: true,
@@ -38,6 +40,7 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   readonly authService = inject(AuthService);
   private readonly inactivityService = inject(InactivityService);
   private readonly onboardingService = inject(OnboardingService);
+  private readonly document = inject(DOCUMENT);
 
   /** Prevents re-triggering the first-login onboarding tour within the same shell session. */
   private hasAutoTriggeredOnboarding = false;
@@ -45,11 +48,17 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   /** Subscription to the inactivity warning visibility observable. */
   private warningSubscription?: Subscription;
 
+  /** Window resize handler keeping navigation mode synchronized with viewport width. */
+  private resizeListener?: () => void;
+
   /** Observable stream indicating whether the inactivity warning modal is visible. */
   readonly isWarningVisible$ = this.inactivityService.isWarningVisible$;
 
+  /** True when the viewport is at or below the mobile bottom-navigation breakpoint (`768px`). */
+  readonly isMobileViewport = signal<boolean>(this.detectMobileViewport());
+
   /** Controls whether the left sidebar is visible or collapsed. */
-  readonly isSidebarVisible = signal(true);
+  readonly isSidebarVisible = signal(!this.isMobileViewport());
 
   /** Signal reflecting whether the warning dialog is currently visible. */
   readonly isWarningVisible = signal(false);
@@ -89,7 +98,9 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
       }
 
       this.hasAutoTriggeredOnboarding = true;
-      this.isSidebarVisible.set(true);
+      if (!this.isMobileViewport()) {
+        this.isSidebarVisible.set(true);
+      }
       void this.onboardingService.launchSgcTour({ markCompletedOnExit: true });
     });
   }
@@ -113,6 +124,24 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
   }
 
   async ngOnInit(): Promise<void> {
+    const win = this.document.defaultView;
+    if (win) {
+      let wasMobile = this.isMobileViewport();
+      if (wasMobile) {
+        this.isSidebarVisible.set(false);
+      }
+
+      this.resizeListener = () => {
+        const isNowMobile = this.detectMobileViewport();
+        this.isMobileViewport.set(isNowMobile);
+        if (isNowMobile !== wasMobile) {
+          this.isSidebarVisible.set(!isNowMobile);
+          wasMobile = isNowMobile;
+        }
+      };
+      win.addEventListener('resize', this.resizeListener);
+    }
+
     this.inactivityService.startMonitoring();
 
     this.warningSubscription = this.inactivityService.isWarningVisible$.subscribe((visible) => {
@@ -168,14 +197,25 @@ export class AppLayoutComponent implements OnInit, OnDestroy {
 
   ngOnDestroy(): void {
     this.warningSubscription?.unsubscribe();
+    if (this.resizeListener && this.document.defaultView) {
+      this.document.defaultView.removeEventListener('resize', this.resizeListener);
+    }
     this.inactivityService.stopMonitoring();
     this.onboardingService.stopTour();
   }
 
+  private detectMobileViewport(): boolean {
+    const win = this.document.defaultView;
+    return win ? win.innerWidth <= MOBILE_BREAKPOINT_PX : false;
+  }
+
   /**
-   * Toggles the left sidebar visibility.
+   * Toggles the left sidebar visibility on desktop viewports.
    */
   toggleSidebar(): void {
+    if (this.isMobileViewport()) {
+      return;
+    }
     this.isSidebarVisible.update((visible) => !visible);
   }
 

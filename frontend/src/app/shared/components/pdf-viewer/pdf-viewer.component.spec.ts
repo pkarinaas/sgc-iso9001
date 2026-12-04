@@ -100,6 +100,20 @@ describe('PdfViewerComponent', () => {
     expect(acknowledgeSpy).not.toHaveBeenCalled();
   });
 
+  it('should render the "Abrir PDF en nueva pestaña" fallback link with signed PDF URL', () => {
+    const signedUrl = 'https://storage.supabase.com/signed-doc.pdf';
+    component.open(signedUrl, false);
+    fixture.detectChanges();
+
+    const fallbackLink = document.body.querySelector(
+      '#link-open-pdf-new-tab',
+    ) as HTMLAnchorElement | null;
+    expect(fallbackLink).toBeTruthy();
+    expect(fallbackLink?.getAttribute('href')).toBe(signedUrl);
+    expect(fallbackLink?.getAttribute('target')).toBe('_blank');
+    expect(fallbackLink?.textContent).toContain('Abrir PDF en nueva pestaña');
+  }, 10000);
+
   describe('Document Acknowledgement Persistence (SCRUM-60)', () => {
     it('should call documentService.acknowledgeDocument and display success toast when documentId and userId are provided', async () => {
       const acknowledgeSpy = vi.spyOn(component.acknowledge, 'emit');

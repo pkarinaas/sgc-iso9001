@@ -427,4 +427,80 @@ describe('AppLayoutComponent', () => {
       expect(onboardingServiceMock.stopTour).toHaveBeenCalledOnce();
     });
   });
+
+  describe('Responsive Mobile Bottom Navigation Bar', () => {
+    it('should render role-filtered fixed bottom navigation bar on mobile (360px) and keep desktop sidebar (> 768px)', async () => {
+      const originalInnerWidth = window.innerWidth;
+
+      try {
+        // Desktop (> 768px): aside visible, mobile bottom nav absent
+        Object.defineProperty(window, 'innerWidth', {
+          value: 1024,
+          configurable: true,
+          writable: true,
+        });
+        fixture.destroy();
+        fixture = TestBed.createComponent(AppLayoutComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
+
+        expect(component.isMobileViewport()).toBe(false);
+        expect(component.isSidebarVisible()).toBe(true);
+        const desktopAside = fixture.nativeElement.querySelector('aside') as HTMLElement;
+        expect(desktopAside.classList.contains('sidebar--hidden')).toBe(false);
+        expect(fixture.nativeElement.querySelector('#mobile-bottom-nav')).toBeNull();
+
+        // Mobile (360px) as ADMIN: aside hidden, no drawer backdrop, no hamburger button, all 5 bottom nav tabs visible
+        Object.defineProperty(window, 'innerWidth', {
+          value: 360,
+          configurable: true,
+          writable: true,
+        });
+        fixture.destroy();
+        fixture = TestBed.createComponent(AppLayoutComponent);
+        component = fixture.componentInstance;
+        fixture.detectChanges();
+
+        expect(component.isMobileViewport()).toBe(true);
+        expect(component.isSidebarVisible()).toBe(false);
+        expect(fixture.nativeElement.querySelector('#sidebar-backdrop')).toBeNull();
+        expect(fixture.nativeElement.querySelector('#btn-open-sidebar')).toBeNull();
+        const mobileAside = fixture.nativeElement.querySelector('aside') as HTMLElement;
+        expect(mobileAside.classList.contains('sidebar--hidden')).toBe(true);
+
+        const adminBottomNav = fixture.nativeElement.querySelector('#mobile-bottom-nav') as HTMLElement | null;
+        expect(adminBottomNav).toBeTruthy();
+        expect(adminBottomNav?.querySelector('#mobile-nav-dashboard')).toBeTruthy();
+        expect(adminBottomNav?.querySelector('#mobile-nav-documents')).toBeTruthy();
+        expect(adminBottomNav?.querySelector('#mobile-nav-reports')).toBeTruthy();
+        expect(adminBottomNav?.querySelector('#mobile-nav-users')).toBeTruthy();
+        expect(adminBottomNav?.querySelector('#mobile-nav-processes')).toBeTruthy();
+
+        // Mobile (360px) as READER: only Dashboard and Repositorio shown in bottom nav
+        authServiceMock.userRoles.set(['READER']);
+        authServiceMock.userRole.set('READER');
+        authServiceMock.getUserRoles.mockResolvedValue(['READER']);
+        authServiceMock.getUserRole.mockResolvedValue('READER');
+        fixture.destroy();
+        fixture = TestBed.createComponent(AppLayoutComponent);
+        component = fixture.componentInstance;
+        await component.loadUserRole();
+        fixture.detectChanges();
+
+        const readerBottomNav = fixture.nativeElement.querySelector('#mobile-bottom-nav') as HTMLElement | null;
+        expect(readerBottomNav).toBeTruthy();
+        expect(readerBottomNav?.querySelector('#mobile-nav-dashboard')).toBeTruthy();
+        expect(readerBottomNav?.querySelector('#mobile-nav-documents')).toBeTruthy();
+        expect(readerBottomNav?.querySelector('#mobile-nav-reports')).toBeNull();
+        expect(readerBottomNav?.querySelector('#mobile-nav-users')).toBeNull();
+        expect(readerBottomNav?.querySelector('#mobile-nav-processes')).toBeNull();
+      } finally {
+        Object.defineProperty(window, 'innerWidth', {
+          value: originalInnerWidth,
+          configurable: true,
+          writable: true,
+        });
+      }
+    });
+  });
 });

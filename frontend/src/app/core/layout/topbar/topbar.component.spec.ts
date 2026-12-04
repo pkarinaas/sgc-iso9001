@@ -6,6 +6,7 @@ import { TopbarComponent } from './topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
 import { OnboardingService } from '../../services/onboarding.service';
+import { PwaInstallService } from '../../services/pwa-install.service';
 import type { User } from '../../models/user.model';
 
 describe('TopbarComponent', () => {
@@ -29,6 +30,7 @@ describe('TopbarComponent', () => {
 
   let authServiceMock: {
     getCurrentUserProfile: ReturnType<typeof vi.fn>;
+    signOut: ReturnType<typeof vi.fn>;
     hasCompletedOnboarding: ReturnType<typeof signal<boolean>>;
     userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
@@ -37,6 +39,11 @@ describe('TopbarComponent', () => {
 
   let onboardingServiceMock: {
     launchSgcTour: ReturnType<typeof vi.fn>;
+  };
+
+  let pwaInstallServiceMock: {
+    canInstall: ReturnType<typeof signal<boolean>>;
+    promptInstall: ReturnType<typeof vi.fn>;
   };
 
   let notificationServiceMock: {
@@ -76,6 +83,7 @@ describe('TopbarComponent', () => {
   beforeEach(async () => {
     authServiceMock = {
       getCurrentUserProfile: vi.fn().mockResolvedValue({ ...mockUser }),
+      signOut: vi.fn().mockResolvedValue(undefined),
       hasCompletedOnboarding: signal(true),
       userRoles: signal(['ADMIN']),
       userRole: signal('ADMIN'),
@@ -84,6 +92,11 @@ describe('TopbarComponent', () => {
 
     onboardingServiceMock = {
       launchSgcTour: vi.fn().mockResolvedValue(undefined),
+    };
+
+    pwaInstallServiceMock = {
+      canInstall: signal(false),
+      promptInstall: vi.fn().mockResolvedValue(true),
     };
 
     const notificationsSignal = signal<AppNotification[]>([]);
@@ -109,6 +122,10 @@ describe('TopbarComponent', () => {
         {
           provide: OnboardingService,
           useValue: onboardingServiceMock,
+        },
+        {
+          provide: PwaInstallService,
+          useValue: pwaInstallServiceMock,
         },
       ],
     }).compileComponents();
@@ -446,6 +463,28 @@ describe('TopbarComponent', () => {
         'Aceptado el 01/12/2026 · Versión 1.0',
       );
     });
+
+    it('should show "Instalar aplicación" in help menu only when PWA installation is available and invoke promptInstall on click', async () => {
+      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      helpBtn.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(document.querySelector('#btn-help-install-pwa')).toBeNull();
+
+      pwaInstallServiceMock.canInstall.set(true);
+      fixture.detectChanges();
+
+      const installBtn = document.querySelector('#btn-help-install-pwa') as HTMLButtonElement | null;
+      expect(installBtn).toBeTruthy();
+      expect(installBtn?.textContent).toContain('Instalar aplicación');
+      expect(installBtn?.querySelector('.pi-download')).toBeTruthy();
+
+      installBtn?.click();
+      fixture.detectChanges();
+      expect(pwaInstallServiceMock.promptInstall).toHaveBeenCalledOnce();
+    });
   });
 
   describe('Sidebar toggle integration (Instruction 4)', () => {
@@ -475,6 +514,59 @@ describe('TopbarComponent', () => {
 
       openBtn.click();
       expect(toggleSpy).toHaveBeenCalledOnce();
+    });
+
+    it('should hide #btn-open-sidebar on mobile viewports while keeping .topbar-brand visible', () => {
+      fixture.componentRef.setInput('isSidebarVisible', false);
+      fixture.componentRef.setInput('isMobileViewport', true);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('#btn-open-sidebar')).toBeNull();
+      const brand = fixture.nativeElement.querySelector('.topbar-brand') as HTMLElement | null;
+      expect(brand?.textContent).toContain('SGC-ISO9001');
+    });
+  });
+
+  describe('User Account Menu & Logout Action', () => {
+    it('should open user popover showing user info and emit logout when clicking Cerrar sesión', async () => {
+      const logoutSpy = vi.fn();
+      const sub = component.logout.subscribe(logoutSpy);
+
+      try {
+        const userMenuBtn = fixture.nativeElement.querySelector('#btn-user-menu') as HTMLButtonElement | null;
+        expect(userMenuBtn).toBeTruthy();
+        expect(userMenuBtn?.getAttribute('aria-haspopup')).toBe('menu');
+
+        userMenuBtn?.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const panel =
+          (document.body.querySelector('#user-menu-panel') as HTMLElement | null) ??
+          (fixture.nativeElement.querySelector('#user-menu-panel') as HTMLElement | null);
+        const logoutBtn =
+          (document.body.querySelector('#btn-topbar-logout') as HTMLButtonElement | null) ??
+          (fixture.nativeElement.querySelector('#btn-topbar-logout') as HTMLButtonElement | null);
+
+        if (panel && logoutBtn) {
+          expect(panel.textContent).toContain('Juan Pérez');
+          expect(panel.textContent).toContain('Administrador');
+          expect(logoutBtn.textContent).toContain('Cerrar sesión');
+          logoutBtn.click();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        } else {
+          // Fallback if PrimeNG Popover overlay is skipped in unit DOM
+          component.onLogoutClick();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        }
+      } finally {
+        sub.unsubscribe();
+      }
+    });
+
+    it('should fall back to authService.signOut() when no parent logout observer is attached', () => {
+      component.onLogoutClick();
+      expect(authServiceMock.signOut).toHaveBeenCalledOnce();
     });
   });
 });

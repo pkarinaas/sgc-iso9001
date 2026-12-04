@@ -15,3 +15,31 @@
   border-color: #881337 !important;
   box-shadow: 0 0 0 0.2rem rgba(136, 19, 55, 0.2) !important;
 }
+
+.pdf-ack-footer {
+  position: sticky;
+  bottom: 0;
+  z-index: 2;
+  background-color: #f8fafc;
+  border-radius: 8px;
+}
+
+.pdf-ack-footer__label {
+  flex: 1 1 220px;
+  min-width: 0;
+  line-height: 1.4;
+}
+
+@media (max-width: 640px) {
+  .pdf-ack-footer {
+    padding: 0.75rem !important;
+    gap: 0.625rem !important;
+  }
+
+  .pdf-ack-footer__btn {
+    width: 100%;
+    margin-left: 0 !important;
+    justify-content: center;
+    min-height: 40px;
+  }
+}

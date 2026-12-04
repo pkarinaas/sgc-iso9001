@@ -37,6 +37,7 @@ body {
   margin: 0;
   padding: 0;
   height: 100%;
+  overflow-x: clip;
   background-color: var(--sgc-bg-app);
   color: var(--sgc-text-primary);
   font-family:
@@ -502,7 +503,7 @@ p-dialog .p-button.border-none {
   border: 1px solid #e2e8f0;
   border-radius: 12px;
   box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
-  max-width: 360px;
+  max-width: min(360px, calc(100vw - 2rem));
   padding: 1.25rem;
   font-family:
     'Inter',
@@ -585,4 +586,86 @@ p-dialog .p-button.border-none {
 .driver-popover.sgc-onboarding-popover .driver-popover-close-btn:hover,
 .driver-popover.sgc-onboarding-popover .driver-popover-close-btn:focus-visible {
   color: #881337;
+}
+
+/* Global responsive PrimeNG tables, dialogs, popovers, and PDF viewer fallback bar */
+.p-datatable .p-datatable-table-container {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+  max-width: 100%;
+}
+
+.p-datatable .p-datatable-thead > tr > th[pSortableColumn],
+.p-datatable .p-datatable-thead > tr > th.p-datatable-sortable-column {
+  white-space: nowrap;
+}
+
+.p-dialog,
+.p-confirmdialog {
+  max-width: 95vw !important;
+  max-height: 92dvh;
+}
+
+.p-dialog .p-dialog-content {
+  overflow-y: auto;
+}
+
+.p-popover {
+  max-width: calc(100vw - 1rem) !important;
+}
+
+.pdf-viewer-fallback-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.625rem;
+}
+
+.pdf-viewer-open-tab-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  min-height: 36px;
+  padding: 0.4rem 0.85rem;
+  border-radius: 8px;
+  border: 1px solid #cbd5e1;
+  background-color: #ffffff;
+  color: #334155;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+  transition:
+    background-color 0.15s ease,
+    border-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.pdf-viewer-open-tab-link:hover,
+.pdf-viewer-open-tab-link:focus-visible {
+  background-color: #fff1f2;
+  border-color: #881337;
+  color: #881337;
+}
+
+@media (max-width: 768px) {
+  .p-paginator {
+    flex-wrap: wrap;
+    justify-content: center;
+    gap: 0.35rem;
+    padding: 0.65rem 0.5rem !important;
+  }
+
+  .p-datatable-tbody .p-button-rounded.p-button-text,
+  .doc-history-btn,
+  .drive-icon-btn {
+    min-width: 36px;
+    min-height: 36px;
+  }
+
+  .driver-popover.sgc-onboarding-popover {
+    padding: 1rem;
+  }
 }

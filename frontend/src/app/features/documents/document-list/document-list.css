@@ -767,3 +767,32 @@ a.drive-pill--synced:hover {
   border-color: #9f1239 !important;
   color: #ffffff !important;
 }
+
+@media (max-width: 768px) {
+  .doc-list-page {
+    padding: 1rem 0.25rem;
+  }
+
+  .doc-list-table-card {
+    padding: 1rem 0.75rem;
+  }
+
+  .doc-list-filters {
+    padding: 0.75rem 0.5rem;
+    gap: 0.65rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .btn-upload-document {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .doc-list-filters__search,
+  .doc-list-filters__select,
+  .doc-list-filters__date {
+    flex: 1 1 100%;
+    min-width: 0;
+  }
+}

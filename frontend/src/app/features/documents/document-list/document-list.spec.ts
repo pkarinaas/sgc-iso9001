@@ -1,9 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
 import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
 import { FilterService, MessageService, ConfirmationService, type Confirmation } from 'primeng/api';
+import { Menu } from 'primeng/menu';
 import type { Table } from 'primeng/table';
 import type { Select } from 'primeng/select';
 
@@ -1479,6 +1481,12 @@ describe('DocumentListComponent', () => {
         expect(component.exportMenuItems[0].icon).toBe('pi pi-file-pdf');
         expect(component.exportMenuItems[1].label).toBe('Exportar a Excel');
         expect(component.exportMenuItems[1].icon).toBe('pi pi-file-excel');
+
+        const exportMenuEl = fixture.debugElement.query(By.directive(Menu));
+        expect(exportMenuEl).not.toBeNull();
+        const exportMenu = exportMenuEl.componentInstance as Menu;
+        expect(exportMenu.appendTo()).toBe('body');
+        expect(exportMenu.style()?.['maxWidth']).toBe('calc(100vw - 2rem)');
       });
 
       it('should call exportPdf when PDF menu item command is triggered', () => {

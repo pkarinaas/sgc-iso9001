@@ -30,11 +30,6 @@ import {
 } from '../../../core/models/external-document.model';
 import type { Process } from '../../../core/models/process.model';
 
-export interface ExternalProviderOption {
-  label: string;
-  value: string | null;
-}
-
 export interface ExternalProcessFilterOption {
   name: string;
   code: string | null;
@@ -113,7 +108,6 @@ export class ExternalDocumentListComponent implements OnInit {
 
   /** Filter state signals. */
   readonly searchQuery = signal<string>('');
-  readonly selectedProvider = signal<string | null>(null);
   readonly selectedProcess = signal<string | null>(null);
   readonly selectedStatus = signal<ExternalDocumentStatus | null>('ACTIVE');
 
@@ -125,32 +119,6 @@ export class ExternalDocumentListComponent implements OnInit {
 
   /** Alias preserved for status filter visibility checks. */
   readonly canFilterByStatus = this.canManageExternalDocs;
-
-  /** Dynamic provider dropdown options sorted alphabetically from visible documents. */
-  readonly providerOptions = computed<ExternalProviderOption[]>(() => {
-    const canSeeDiscontinued = this.canFilterByStatus();
-    const visibleDocs = this.externalDocumentService
-      .documents()
-      .filter((doc) => canSeeDiscontinued || doc.status === 'ACTIVE');
-
-    const uniqueProviders = new Map<string, string>();
-    for (const doc of visibleDocs) {
-      const trimmed = doc.provider.trim();
-      const key = trimmed.toLowerCase();
-      if (trimmed && !uniqueProviders.has(key)) {
-        uniqueProviders.set(key, trimmed);
-      }
-    }
-
-    const sortedProviders = Array.from(uniqueProviders.values()).sort((a, b) =>
-      a.localeCompare(b, 'es', { sensitivity: 'base' }),
-    );
-
-    return [
-      { label: 'Todos los proveedores', value: null },
-      ...sortedProviders.map((provider) => ({ label: provider, value: provider })),
-    ];
-  });
 
   /** Dynamic process dropdown options synchronized with ProcessService. */
   readonly processFilterOptions = computed<ExternalProcessFilterOption[]>(() => {
@@ -194,7 +162,6 @@ export class ExternalDocumentListComponent implements OnInit {
     const canManage = this.canFilterByStatus();
     const activeStatusFilter = canManage ? this.selectedStatus() : 'ACTIVE';
     const normalizedSearch = this.searchQuery().trim().toLowerCase();
-    const normalizedProvider = this.selectedProvider()?.trim().toLowerCase() ?? null;
     const normalizedProcess = this.selectedProcess()?.trim().toLowerCase() ?? null;
 
     return allDocs.filter((doc) => {
@@ -208,10 +175,6 @@ export class ExternalDocumentListComponent implements OnInit {
         if (!matchesTitle && !matchesProvider) {
           return false;
         }
-      }
-
-      if (normalizedProvider && doc.provider.trim().toLowerCase() !== normalizedProvider) {
-        return false;
       }
 
       if (normalizedProcess && doc.process_area.trim().toLowerCase() !== normalizedProcess) {
@@ -275,10 +238,6 @@ export class ExternalDocumentListComponent implements OnInit {
   onSearchInput(event: Event): void {
     const input = event.target as HTMLInputElement | null;
     this.searchQuery.set(input?.value ?? '');
-  }
-
-  onProviderChange(value: string | null): void {
-    this.selectedProvider.set(value ?? null);
   }
 
   onProcessChange(value: string | null): void {
