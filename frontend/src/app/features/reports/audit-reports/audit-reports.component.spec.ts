@@ -4,31 +4,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { MessageService, type MenuItemCommandEvent } from 'primeng/api';
 
-const mockSavePdf = vi.fn();
-vi.mock('jspdf', () => {
-  return {
-    default: class MockJsPDF {
-      setFontSize = vi.fn();
-      setTextColor = vi.fn();
-      text = vi.fn();
-      save = mockSavePdf;
-    },
-  };
-});
+const { mockSavePdf, mockAutoTable, mockWriteFile } = vi.hoisted(() => ({
+  mockSavePdf: vi.fn(),
+  mockAutoTable: vi.fn(),
+  mockWriteFile: vi.fn(),
+}));
 
-const mockAutoTable = vi.fn();
+vi.mock('jspdf', () => ({
+  default: class MockJsPDF {
+    setFontSize = vi.fn();
+    setTextColor = vi.fn();
+    text = vi.fn();
+    save = mockSavePdf;
+  },
+}));
+
 vi.mock('jspdf-autotable', () => ({
   default: (...args: unknown[]) => mockAutoTable(...args),
 }));
 
-const mockWriteFile = vi.fn();
-vi.mock('xlsx', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('xlsx')>();
-  return {
-    ...actual,
-    writeFile: (...args: unknown[]) => mockWriteFile(...args),
-  };
-});
+vi.mock('xlsx', () => ({
+  utils: {
+    json_to_sheet: (data: unknown) => ({ data }),
+    book_new: () => ({ SheetNames: [], Sheets: {} }),
+    book_append_sheet: () => undefined,
+  },
+  writeFile: (...args: unknown[]) => mockWriteFile(...args),
+}));
 
 import * as XLSX from 'xlsx';
 

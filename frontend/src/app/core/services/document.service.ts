@@ -10,6 +10,52 @@ import type {
 import type { DashboardMetrics } from '../models/dashboard.model';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
 
+const WATERMARK_TIMEZONE = 'America/Argentina/Cordoba';
+const WATERMARK_ANGLE_DEGREES = 35;
+const WATERMARK_MAX_FONT_SIZE = 26;
+const WATERMARK_MIN_FONT_SIZE = 10;
+const WATERMARK_SAFE_MARGIN_RATIO = 0.84;
+const WATERMARK_LINE_HEIGHT_MULTIPLIER = 1.45;
+
+/**
+ * Formats a date as zero-padded `DD/MM/YYYY` in the Argentina timezone so
+ * downloaded PDF watermarks never shift day due to UTC offsets.
+ */
+export function formatWatermarkDate(date: Date = new Date()): string {
+  const parts = new Intl.DateTimeFormat('es-AR', {
+    timeZone: WATERMARK_TIMEZONE,
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+  }).formatToParts(date);
+
+  const day = parts.find((part) => part.type === 'day')?.value ?? '';
+  const month = parts.find((part) => part.type === 'month')?.value ?? '';
+  const year = parts.find((part) => part.type === 'year')?.value ?? '';
+  return `${day}/${month}/${year}`;
+}
+
+/**
+ * Builds the Spanish PDF watermark legend containing the Argentina download date.
+ */
+export function buildWatermarkText(date: Date = new Date()): string {
+  return `Copia no controlada, válida sólo para el día ${formatWatermarkDate(date)}, destruir pasada esa fecha.`;
+}
+
+/**
+ * Splits the watermark legend into balanced lines for clean diagonal fitting across page sizes.
+ */
+export function buildWatermarkLines(watermarkText: string): readonly string[] {
+  const segments = watermarkText.split(', ');
+  if (segments.length <= 1) {
+    return [watermarkText];
+  }
+
+  return segments.map((segment, index) =>
+    index < segments.length - 1 ? `${segment.trim()},` : segment.trim(),
+  );
+}
+
 /**
  * DocumentService manages the reactive state for the Document Repository feature.
  *
@@ -507,8 +553,9 @@ export class DocumentService {
 
   /**
    * Downloads a document from Supabase Storage, applies an indelible watermark
-   * ("COPIA NO CONTROLADA - [Date]") across all pages using pdf-lib, and triggers
-   * a client-side browser download without modifying the original stored file.
+   * ("Copia no controlada, válida sólo para el día DD/MM/YYYY, destruir pasada esa fecha.")
+   * across all pages using pdf-lib, and triggers a client-side browser download without
+   * modifying the original stored file.
    *
    * @param filePath - The full URL or relative file path of the document in storage.
    * @param documentCode - The document code (e.g. 'PE-03') used to name the downloaded file.
@@ -545,22 +592,47 @@ export class DocumentService {
     // Load the PDF with pdf-lib
     const pdfDoc = await PDFDocument.load(arrayBuffer);
 
-    // Iterate through all pages and apply diagonal watermark
+    // Iterate through all pages and apply a balanced diagonal watermark
     const font = await pdfDoc.embedFont(StandardFonts.HelveticaBold);
     const pages = pdfDoc.getPages();
-    const formattedDate = new Date().toLocaleDateString('es-AR');
-    const watermarkText = `COPIA NO CONTROLADA - ${formattedDate}`;
+    const watermarkText = buildWatermarkText();
+    const watermarkLines = buildWatermarkLines(watermarkText);
+    const angleRadians = (WATERMARK_ANGLE_DEGREES * Math.PI) / 180;
+    const cos = Math.cos(angleRadians);
+    const sin = Math.sin(angleRadians);
+    const maxLineUnitWidth = Math.max(...watermarkLines.map((line) => font.widthOfTextAtSize(line, 1)));
+    const blockUnitHeight = 1 + (watermarkLines.length - 1) * WATERMARK_LINE_HEIGHT_MULTIPLIER;
 
     for (const page of pages) {
       const { width, height } = page.getSize();
-      page.drawText(watermarkText, {
-        font,
-        x: width / 2 - 240,
-        y: height / 2 - 180,
-        size: 36,
-        color: rgb(0.85, 0.25, 0.25),
-        opacity: 0.15,
-        rotate: degrees(35),
+      const widthFitSize =
+        (width * WATERMARK_SAFE_MARGIN_RATIO) / (maxLineUnitWidth * cos + blockUnitHeight * sin);
+      const heightFitSize =
+        (height * WATERMARK_SAFE_MARGIN_RATIO) / (maxLineUnitWidth * sin + blockUnitHeight * cos);
+      const fontSize = Math.max(
+        WATERMARK_MIN_FONT_SIZE,
+        Math.min(WATERMARK_MAX_FONT_SIZE, widthFitSize, heightFitSize),
+      );
+      const lineGap = fontSize * WATERMARK_LINE_HEIGHT_MULTIPLIER;
+      const textHeight = font.heightAtSize(fontSize);
+
+      watermarkLines.forEach((line, index) => {
+        const offsetFromCenter = ((watermarkLines.length - 1) / 2 - index) * lineGap;
+        const centerX = width / 2 - offsetFromCenter * sin;
+        const centerY = height / 2 + offsetFromCenter * cos;
+        const lineWidth = font.widthOfTextAtSize(line, fontSize);
+        const x = centerX - (lineWidth / 2) * cos + (textHeight / 2) * sin;
+        const y = centerY - (lineWidth / 2) * sin - (textHeight / 2) * cos;
+
+        page.drawText(line, {
+          font,
+          x,
+          y,
+          size: fontSize,
+          color: rgb(0.85, 0.25, 0.25),
+          opacity: 0.18,
+          rotate: degrees(WATERMARK_ANGLE_DEGREES),
+        });
       });
     }
 
