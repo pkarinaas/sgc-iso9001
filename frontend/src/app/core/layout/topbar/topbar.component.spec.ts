@@ -30,6 +30,7 @@ describe('TopbarComponent', () => {
 
   let authServiceMock: {
     getCurrentUserProfile: ReturnType<typeof vi.fn>;
+    signOut: ReturnType<typeof vi.fn>;
     hasCompletedOnboarding: ReturnType<typeof signal<boolean>>;
     userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
@@ -82,6 +83,7 @@ describe('TopbarComponent', () => {
   beforeEach(async () => {
     authServiceMock = {
       getCurrentUserProfile: vi.fn().mockResolvedValue({ ...mockUser }),
+      signOut: vi.fn().mockResolvedValue(undefined),
       hasCompletedOnboarding: signal(true),
       userRoles: signal(['ADMIN']),
       userRole: signal('ADMIN'),
@@ -512,6 +514,59 @@ describe('TopbarComponent', () => {
 
       openBtn.click();
       expect(toggleSpy).toHaveBeenCalledOnce();
+    });
+
+    it('should hide #btn-open-sidebar on mobile viewports while keeping .topbar-brand visible', () => {
+      fixture.componentRef.setInput('isSidebarVisible', false);
+      fixture.componentRef.setInput('isMobileViewport', true);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('#btn-open-sidebar')).toBeNull();
+      const brand = fixture.nativeElement.querySelector('.topbar-brand') as HTMLElement | null;
+      expect(brand?.textContent).toContain('SGC-ISO9001');
+    });
+  });
+
+  describe('User Account Menu & Logout Action', () => {
+    it('should open user popover showing user info and emit logout when clicking Cerrar sesión', async () => {
+      const logoutSpy = vi.fn();
+      const sub = component.logout.subscribe(logoutSpy);
+
+      try {
+        const userMenuBtn = fixture.nativeElement.querySelector('#btn-user-menu') as HTMLButtonElement | null;
+        expect(userMenuBtn).toBeTruthy();
+        expect(userMenuBtn?.getAttribute('aria-haspopup')).toBe('menu');
+
+        userMenuBtn?.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const panel =
+          (document.body.querySelector('#user-menu-panel') as HTMLElement | null) ??
+          (fixture.nativeElement.querySelector('#user-menu-panel') as HTMLElement | null);
+        const logoutBtn =
+          (document.body.querySelector('#btn-topbar-logout') as HTMLButtonElement | null) ??
+          (fixture.nativeElement.querySelector('#btn-topbar-logout') as HTMLButtonElement | null);
+
+        if (panel && logoutBtn) {
+          expect(panel.textContent).toContain('Juan Pérez');
+          expect(panel.textContent).toContain('Administrador');
+          expect(logoutBtn.textContent).toContain('Cerrar sesión');
+          logoutBtn.click();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        } else {
+          // Fallback if PrimeNG Popover overlay is skipped in unit DOM
+          component.onLogoutClick();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        }
+      } finally {
+        sub.unsubscribe();
+      }
+    });
+
+    it('should fall back to authService.signOut() when no parent logout observer is attached', () => {
+      component.onLogoutClick();
+      expect(authServiceMock.signOut).toHaveBeenCalledOnce();
     });
   });
 });

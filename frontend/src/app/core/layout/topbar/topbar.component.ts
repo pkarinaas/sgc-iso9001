@@ -68,6 +68,9 @@ export class TopbarComponent implements OnInit {
   /** Indicates whether the layout's sidebar is currently visible. */
   @Input() isSidebarVisible = true;
 
+  /** Indicates whether the shell is currently operating in the mobile bottom-nav layout (<= 768px). */
+  @Input() isMobileViewport = false;
+
   /** Emits an event when the user requests to toggle the sidebar. */
   @Output() readonly toggleSidebar = new EventEmitter<void>();
 
@@ -76,6 +79,9 @@ export class TopbarComponent implements OnInit {
 
   /** Emits an event when the user clicks the help/tutorial button. */
   @Output() readonly help = new EventEmitter<void>();
+
+  /** Emits an event when the user clicks "Cerrar sesión" inside the topbar user menu. */
+  @Output() readonly logout = new EventEmitter<void>();
 
   /** Holds the current user's profile data. */
   readonly currentUser = signal<User | null>(null);
@@ -237,7 +243,7 @@ export class TopbarComponent implements OnInit {
    * Launches the interactive SGC onboarding tour from the help menu.
    */
   onStartInteractiveTour(): void {
-    if (!this.isSidebarVisible) {
+    if (!this.isSidebarVisible && !this.isMobileViewport) {
       this.toggleSidebar.emit();
     }
 
@@ -247,6 +253,20 @@ export class TopbarComponent implements OnInit {
         : false;
 
     void this.onboardingService.launchSgcTour({ markCompletedOnExit: shouldMarkCompleted });
+  }
+
+  /**
+   * Signs out from the Topbar user popover menu (delegating to parent layout when bound).
+   */
+  onLogoutClick(): void {
+    if (this.logout.observed) {
+      this.logout.emit();
+      return;
+    }
+
+    if (typeof this.authService.signOut === 'function') {
+      void this.authService.signOut();
+    }
   }
 
   /**

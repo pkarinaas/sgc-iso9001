@@ -73,20 +73,6 @@
           </p-iconfield>
 
           <p-select
-            id="select-external-doc-provider"
-            size="small"
-            [options]="providerOptions()"
-            [ngModel]="selectedProvider()"
-            (ngModelChange)="onProviderChange($event)"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="Todos los proveedores"
-            [showClear]="true"
-            class="external-doc-filters__select"
-            appendTo="body"
-          />
-
-          <p-select
             id="select-external-doc-process"
             size="small"
             [options]="processFilterOptions()"
@@ -465,7 +451,7 @@
   (visibleChange)="!$event && closePdfViewer()"
   [modal]="true"
   [maximizable]="true"
-  [style]="{ width: '90vw', 'max-width': '1100px', height: '85vh' }"
+  [style]="{ width: '95vw', 'max-width': '1100px', height: '88dvh' }"
   header="Visor de Documento Externo"
   [closable]="true"
   appendTo="body"
@@ -517,6 +503,20 @@
   }
 
   @if (viewerPdfUrl()) {
+    <div class="pdf-viewer-fallback-bar">
+      <a
+        id="link-open-external-pdf-new-tab"
+        [href]="viewerPdfUrl()!"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="pdf-viewer-open-tab-link"
+        aria-label="Abrir PDF en nueva pestaña"
+      >
+        <i class="pi pi-external-link" aria-hidden="true"></i>
+        <span>Abrir PDF en nueva pestaña</span>
+      </a>
+    </div>
+
     <ngx-extended-pdf-viewer
       [src]="viewerPdfUrl()!"
       [textLayer]="true"
@@ -526,7 +526,7 @@
       [showOpenFileButton]="false"
       [showSecondaryToolbarButton]="false"
       [showEditorButtons]="false"
-      [height]="'62vh'"
+      [height]="'60vh'"
     ></ngx-extended-pdf-viewer>
   }
 </p-dialog>

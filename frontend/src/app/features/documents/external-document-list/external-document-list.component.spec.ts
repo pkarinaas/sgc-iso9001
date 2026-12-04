@@ -208,13 +208,8 @@ describe('ExternalDocumentListComponent', () => {
     expect(location.path()).toBe('/documents');
   });
 
-  it('should filter documents by title/provider search, provider select, and process select', () => {
-    // Sorted providers for visible ACTIVE docs
-    expect(component.providerOptions().map((opt) => opt.value)).toEqual([
-      null,
-      'Mindray',
-      'Wiener Lab',
-    ]);
+  it('should filter documents by title/provider search and process select without provider dropdown', () => {
+    expect(fixture.nativeElement.querySelector('#select-external-doc-provider')).toBeNull();
     expect(component.processFilterOptions().map((opt) => opt.code)).toEqual([
       null,
       'quimica_clinica',
@@ -229,13 +224,8 @@ describe('ExternalDocumentListComponent', () => {
     component.searchQuery.set('bs-200');
     expect(component.filteredDocuments().map((d) => d.id)).toEqual(['ext-1']);
 
-    // Clear search and filter by provider dropdown
+    // Clear search and filter by process dropdown
     component.searchQuery.set('');
-    component.onProviderChange('Wiener Lab');
-    expect(component.filteredDocuments().map((d) => d.id)).toEqual(['ext-2']);
-
-    // Clear provider and filter by process dropdown
-    component.onProviderChange(null);
     component.onProcessChange('quimica_clinica');
     expect(component.filteredDocuments().map((d) => d.id)).toEqual(['ext-1']);
   });

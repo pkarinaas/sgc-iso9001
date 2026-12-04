@@ -11,14 +11,18 @@
   align-items: center;
   gap: 0.75rem;
   flex-wrap: nowrap;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .preset-group {
   display: flex;
   flex-wrap: nowrap;
   align-items: center;
-  gap: 0.45rem;
-  flex-shrink: 0;
+  gap: 0.5rem;
+  flex-shrink: 1;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .preset-pill {
@@ -143,6 +147,7 @@
   }
 
   .preset-group {
+    width: 100%;
     flex-wrap: wrap;
   }
 
@@ -152,6 +157,30 @@
 }
 
 @media (max-width: 640px) {
+  .date-filter-bar {
+    padding: 0.75rem;
+    overflow: hidden;
+  }
+
+  .preset-group {
+    width: 100%;
+    gap: 0.5rem;
+  }
+
+  .preset-pill {
+    height: 34px;
+    padding: 0 0.7rem;
+    font-size: 0.8rem;
+    background-color: #ffffff;
+    max-width: 100%;
+  }
+
+  .preset-pill-active {
+    background-color: #fff1f2;
+    color: #881337;
+    border-color: #881337;
+  }
+
   .custom-range-group {
     width: 100%;
     flex-wrap: wrap;
@@ -160,5 +189,15 @@
   .date-field {
     flex: 1 1 135px;
     width: auto;
+    min-width: 0;
+  }
+
+  .date-filter-reset {
+    width: 100%;
+  }
+
+  :host ::ng-deep .date-filter-bar .date-filter-reset-btn.p-button {
+    width: 100%;
+    justify-content: center;
   }
 }

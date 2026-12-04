@@ -1,7 +1,7 @@
 <header class="topbar-container" role="banner">
-  <!-- Left Side: Toggle button and Logo when sidebar is hidden -->
+  <!-- Left Side: Toggle button (desktop collapsed) and Logo when sidebar is hidden or on mobile -->
   <div class="topbar-left">
-    @if (!isSidebarVisible) {
+    @if (!isSidebarVisible && !isMobileViewport) {
       <button
         id="btn-open-sidebar"
         type="button"
@@ -12,6 +12,8 @@
       >
         <i class="pi pi-bars text-xl"></i>
       </button>
+    }
+    @if (!isSidebarVisible || isMobileViewport) {
       <span class="topbar-brand">SGC-ISO9001</span>
     }
   </div>
@@ -129,6 +131,7 @@
       styleClass="help-popover"
       [style]="{
         width: '280px',
+        maxWidth: 'calc(100vw - 1.5rem)',
         background: '#ffffff',
         border: '1px solid #e2e8f0',
         borderRadius: '10px',
@@ -188,12 +191,19 @@
       </div>
     </p-popover>
 
-    <!-- User Information -->
-    <div class="user-profile-badge">
-      <div class="user-avatar" aria-hidden="true">
+    <!-- User Information & Account Menu Trigger -->
+    <button
+      id="btn-user-menu"
+      type="button"
+      class="user-profile-badge"
+      aria-label="Menú de usuario"
+      aria-haspopup="menu"
+      (click)="userMenuPopover.toggle($event)"
+    >
+      <span class="user-avatar" [attr.title]="userName()" aria-hidden="true">
         <i class="pi pi-user"></i>
-      </div>
-      <div class="user-details">
+      </span>
+      <span class="user-details">
         <span class="user-profile-text">
           <span class="user-name">{{ userName() }}</span>
           <span class="user-separator">|</span>
@@ -212,8 +222,47 @@
             }
           </span>
         </span>
+      </span>
+    </button>
+
+    <p-popover
+      #userMenuPopover
+      styleClass="user-menu-popover"
+      [style]="{
+        width: '240px',
+        maxWidth: 'calc(100vw - 1.5rem)',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '10px',
+        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)',
+        '--p-popover-background': '#ffffff',
+        '--p-popover-border-color': '#e2e8f0',
+        '--p-popover-border-radius': '10px',
+        '--p-popover-content-padding': '0.5rem',
+      }"
+    >
+      <div id="user-menu-panel" class="user-menu-panel" role="menu" aria-label="Menú de usuario">
+        <div class="user-menu-header">
+          <span class="user-menu-name">{{ userName() }}</span>
+          <div class="user-menu-roles">
+            @for (roleLabel of userRoleLabels(); track roleLabel) {
+              <span class="user-menu-role-pill">{{ roleLabel }}</span>
+            }
+          </div>
+        </div>
+        <div class="user-menu-divider" role="separator"></div>
+        <button
+          id="btn-topbar-logout"
+          type="button"
+          role="menuitem"
+          class="user-menu-logout-btn"
+          (click)="userMenuPopover.hide(); onLogoutClick()"
+        >
+          <i class="pi pi-sign-out" aria-hidden="true"></i>
+          <span>Cerrar sesión</span>
+        </button>
       </div>
-    </div>
+    </p-popover>
   </div>
 </header>
 

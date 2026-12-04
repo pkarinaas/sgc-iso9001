@@ -540,22 +540,40 @@
 
 @media (max-width: 768px) {
   .external-doc-page {
-    padding: 1.25rem 1rem;
+    padding: 1rem 0.25rem;
+  }
+
+  .external-doc-table-card {
+    padding: 1rem 0.75rem;
   }
 
   .external-doc-header {
     flex-direction: column;
-    align-items: flex-start;
+    align-items: stretch;
   }
 
   .external-doc-filters {
     flex-direction: column;
     align-items: stretch;
+    padding: 0.75rem 0.5rem;
+    gap: 0.65rem;
   }
 
   .external-doc-filters__search,
   .external-doc-filters__select {
     width: 100%;
     min-width: 0;
+  }
+}
+
+@media (max-width: 640px) {
+  .external-doc-header__actions {
+    width: 100%;
+  }
+
+  .btn-upload-external-doc,
+  .external-viewer-download-btn {
+    width: 100%;
+    justify-content: center;
   }
 }
