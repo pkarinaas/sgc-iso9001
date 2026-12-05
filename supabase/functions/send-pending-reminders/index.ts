@@ -227,8 +227,12 @@ function isPendingDocumentStatus(
 }
 
 /**
- * Computes UTC ISO bounds [dayStartIso, dayEndIso) corresponding to the current
+ * Computes UTC ISO bounds `[dayStartIso, dayEndIso)` corresponding to the current
  * calendar day in America/Argentina/Cordoba (permanent UTC-3, no DST).
+ * Used to enforce once-per-day reminder deduplication regardless of UTC midnight boundary.
+ *
+ * @param now - Reference timestamp (`new Date()`).
+ * @returns Exclusive UTC ISO bounds and formatted `YYYY-MM-DD` Cordoba date key.
  */
 function getCordobaDayBoundsUtc(now: Date): {
   dayStartIso: string;
@@ -259,6 +263,14 @@ function normalizeProcessKey(value: string | null | undefined): string {
   return (value ?? "").trim().toLowerCase();
 }
 
+/**
+ * Checks whether an active user belongs to a document's process area by matching either
+ * the normalized `assigned_processes` array or legacy `process_area` column.
+ *
+ * @param user - Active user record from `public.users`.
+ * @param normalizedDocProcess - Lowercased, trimmed document `process_area`.
+ * @returns `true` if the user is assigned to that process.
+ */
 function userHasProcess(
   user: ActiveUserRow,
   normalizedDocProcess: string,
@@ -302,6 +314,15 @@ function formatDocumentLabel(doc: PendingDocumentRow): string {
   return `[${code}] ${title} (${versionStr})`;
 }
 
+/**
+ * Formats the localized Spanish reminder message combining SLA prefix, document
+ * label (`[CODE] Title (vXX)`), and human-readable process name.
+ *
+ * @param status - Pending document lifecycle state (`DRAFT` | `REVIEWED` | `APPROVED`).
+ * @param doc - Pending document row.
+ * @param processLabel - Resolved display name for the process area.
+ * @returns Spanish notification message stored in `public.notifications`.
+ */
 function buildReminderMessage(
   status: PendingDocumentStatus,
   doc: PendingDocumentRow,
@@ -314,8 +335,15 @@ function buildReminderMessage(
 }
 
 /**
- * Triggers transactional email delivery through the existing send-email-notification
- * Edge Function using its exact Database Webhook contract.
+ * Triggers transactional email delivery through `send-email-notification` using its
+ * Database Webhook contract. Relies on `Idempotency-Key: notification-<id>` inside
+ * `send-email-notification` so direct invocation and Database Webhook triggers never
+ * send duplicate emails for the same inserted notification row.
+ *
+ * @param supabaseUrl - Base Supabase project URL.
+ * @param serviceRoleKey - Supabase service-role bearer token.
+ * @param notification - Newly inserted row in `public.notifications`.
+ * @returns Dispatch status flag and optional error diagnostic.
  */
 async function dispatchEmailNotification(
   supabaseUrl: string,

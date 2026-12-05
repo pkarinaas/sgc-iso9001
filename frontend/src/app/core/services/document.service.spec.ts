@@ -1,7 +1,12 @@
-import { PDFDocument } from 'pdf-lib';
+import { PDFDocument, PDFPage } from 'pdf-lib';
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { TestBed } from '@angular/core/testing';
-import { DocumentService } from './document.service';
+import {
+  buildWatermarkLines,
+  buildWatermarkText,
+  DocumentService,
+  formatWatermarkDate,
+} from './document.service';
 import { supabase } from '../supabase/supabase.client';
 import type { Document } from '../models/document.model';
 
@@ -256,9 +261,30 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       ).rejects.toThrow('Error al descargar el archivo');
     });
 
-    it('should download original PDF, watermark pages, and trigger client-side download with correct filename', async () => {
+    it('should format Argentina DD/MM/YYYY date and build the required Spanish watermark legend', () => {
+      // 2026-12-05T02:30:00Z is still 2026-12-04 23:30 in America/Argentina/Cordoba (UTC-3)
+      const utcMidnightBoundaryDate = new Date('2026-12-05T02:30:00Z');
+      const formatted = formatWatermarkDate(utcMidnightBoundaryDate);
+      expect(formatted).toBe('04/12/2026');
+
+      const legend = buildWatermarkText(utcMidnightBoundaryDate);
+      expect(legend).toBe(
+        'Copia no controlada, válida sólo para el día 04/12/2026, destruir pasada esa fecha.',
+      );
+
+      const lines = buildWatermarkLines(legend);
+      expect(lines).toEqual([
+        'Copia no controlada,',
+        'válida sólo para el día 04/12/2026,',
+        'destruir pasada esa fecha.',
+      ]);
+      expect(lines.join(' ')).toBe(legend);
+    });
+
+    it('should download original PDF, watermark portrait and landscape pages, and trigger client-side download', async () => {
       const sampleDoc = await PDFDocument.create();
       sampleDoc.addPage([595, 842]);
+      sampleDoc.addPage([842, 595]);
       const sampleBytes = await sampleDoc.save();
       const sampleBlob = new Blob([sampleBytes as unknown as BlobPart], { type: 'application/pdf' });
 
@@ -269,6 +295,8 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       vi.spyOn(supabase.storage, 'from').mockReturnValue({
         download: downloadMock,
       } as unknown as ReturnType<typeof supabase.storage.from>);
+
+      const drawTextSpy = vi.spyOn(PDFPage.prototype, 'drawText');
 
       const createObjectURLSpy = vi
         .spyOn(URL, 'createObjectURL')
@@ -286,6 +314,9 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
         return el;
       });
 
+      const expectedLegend = buildWatermarkText();
+      const expectedLines = buildWatermarkLines(expectedLegend);
+
       await service.downloadWatermarkedDocument(
         'https://supabase.co/storage/v1/object/public/sgc-files/PE-03_Title_v00.pdf',
         'PE-03',
@@ -294,6 +325,28 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
 
       expect(supabase.storage.from).toHaveBeenCalledWith('sgc-files');
       expect(downloadMock).toHaveBeenCalledWith('PE-03_Title_v00.pdf');
+      expect(drawTextSpy).toHaveBeenCalledTimes(6);
+
+      const drawnTexts = drawTextSpy.mock.calls.map((call) => call[0]);
+      expect(drawnTexts).toEqual([
+        expectedLines[0],
+        expectedLines[1],
+        expectedLines[2],
+        expectedLines[0],
+        expectedLines[1],
+        expectedLines[2],
+      ]);
+
+      for (const [, options] of drawTextSpy.mock.calls) {
+        const size = options?.size ?? 0;
+        const x = options?.x ?? -1;
+        const y = options?.y ?? -1;
+        expect(size).toBeGreaterThanOrEqual(10);
+        expect(size).toBeLessThanOrEqual(26);
+        expect(x).toBeGreaterThan(0);
+        expect(y).toBeGreaterThan(0);
+      }
+
       expect(createObjectURLSpy).toHaveBeenCalled();
       expect(createdAnchor).not.toBeNull();
       const anchor = createdAnchor as unknown as HTMLAnchorElement;
@@ -642,6 +695,55 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
 
       expect(updateMock).toHaveBeenCalledWith({ status: 'REVIEWED' });
       expect(eqMock).toHaveBeenCalledWith('id', '101');
+    });
+
+    it('should send only status when returning a document to DRAFT (REVIEWED -> DRAFT)', async () => {
+      const eqMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateMock = vi.fn().mockReturnValue({ eq: eqMock });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        update: updateMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.updateDocumentStatus('101', 'DRAFT');
+
+      expect(updateMock).toHaveBeenCalledWith({ status: 'DRAFT' });
+      expect(eqMock).toHaveBeenCalledWith('id', '101');
+    });
+
+    it('should send only terminal status when transitioning to OBSOLETE or DISCONTINUED', async () => {
+      const eqObsoleteMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateObsoleteMock = vi.fn().mockReturnValue({ eq: eqObsoleteMock });
+      const eqDiscontinuedMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const updateDiscontinuedMock = vi.fn().mockReturnValue({ eq: eqDiscontinuedMock });
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce({ update: updateObsoleteMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          update: updateDiscontinuedMock,
+        } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.updateDocumentStatus('101', 'OBSOLETE');
+      await service.updateDocumentStatus('102', 'DISCONTINUED');
+
+      expect(updateObsoleteMock).toHaveBeenCalledWith({ status: 'OBSOLETE' });
+      expect(eqObsoleteMock).toHaveBeenCalledWith('id', '101');
+      expect(updateDiscontinuedMock).toHaveBeenCalledWith({ status: 'DISCONTINUED' });
+      expect(eqDiscontinuedMock).toHaveBeenCalledWith('id', '102');
+    });
+
+    it('should propagate a translated Spanish error when Supabase update fails', async () => {
+      const eqMock = vi.fn().mockResolvedValueOnce({
+        error: { message: 'new row violates row-level security policy' },
+      });
+      const updateMock = vi.fn().mockReturnValue({ eq: eqMock });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        update: updateMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.updateDocumentStatus('101', 'APPROVED')).rejects.toThrow(
+        'Error al actualizar el estado del documento:',
+      );
     });
   });
 

@@ -57,7 +57,12 @@ export class OnboardingService {
 
   /**
    * Navigates to the document repository if needed, waits briefly for DOM anchors,
-   * and launches the 5-step SGC-ISO9001 onboarding tour.
+   * and launches the role-aware SGC-ISO9001 onboarding tour (6–7 steps tailored by role).
+   *
+   * Concurrency invariant: Uses a monotonically increasing `launchToken` so calling
+   * `stopTour()` while awaiting navigation or DOM anchors aborts any pending launch cleanly.
+   *
+   * @param options - Controls first-login persistence (`markCompletedOnExit`) and DOM wait timeout.
    */
   async launchSgcTour(options?: LaunchSgcTourOptions): Promise<void> {
     if (this._isTourActive() || this.isLaunching) {
@@ -104,6 +109,9 @@ export class OnboardingService {
   /**
    * Starts an interactive guided tour over the subset of `steps` whose target
    * elements currently exist in the DOM (plus modal/unanchored steps).
+   *
+   * @param steps - Ordered `driver.js` step definitions to filter and display.
+   * @param options - Optional completion/dismissal callback invoked only on user close (never on `stopTour()`).
    */
   startTour(steps: readonly DriveStep[], options?: OnboardingTourOptions): void {
     const validSteps = this.filterAvailableSteps(steps);
@@ -144,7 +152,8 @@ export class OnboardingService {
   }
 
   /**
-   * Safely destroys any active `driver.js` instance and resets `isTourActive`.
+   * Safely destroys any active `driver.js` instance, invalidates pending async launches,
+   * and resets `isTourActive` without firing user completion callbacks.
    */
   stopTour(): void {
     this.launchToken++;
@@ -183,6 +192,10 @@ export class OnboardingService {
     return legacyRole?.trim() ? [legacyRole.trim().toUpperCase()] : [];
   }
 
+  /**
+   * Builds role-filtered onboarding steps (6 steps for standard readers/reviewers/approvers;
+   * 7 steps when upload actions are enabled for ADMIN or EDITOR) with responsive DOM fallbacks.
+   */
   private buildSgcTourSteps(): DriveStep[] {
     const roles = this.getCurrentUserRoles();
     const hasUploadRole = roles.includes('ADMIN') || roles.includes('EDITOR');

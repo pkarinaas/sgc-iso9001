@@ -28,6 +28,9 @@ export const AUDIT_ACTION_OPTIONS: { label: string; value: AuditActionType | nul
 /**
  * Returns the Spanish label, PrimeIcon class, and pastel palette variant
  * corresponding to the given audit action key.
+ *
+ * @param action - Canonical audit action identifier (e.g., `'DOCUMENT_APPROVED'`).
+ * @returns Presentation descriptor containing localized label, icon class, and badge variant.
  */
 export function getAuditActionPresentation(action: string): AuditActionPresentation {
   switch (action) {
@@ -58,6 +61,9 @@ export function getAuditActionPresentation(action: string): AuditActionPresentat
 
 /**
  * Translates an internal workflow status code into its Spanish display label.
+ *
+ * @param status - Raw lifecycle status string from Supabase.
+ * @returns Spanish status label, or `'—'` when null/empty.
  */
 export function translateAuditStatus(status: string | null | undefined): string {
   if (!status) {
@@ -103,7 +109,11 @@ function isTechnicalDriveError(message: string): boolean {
 }
 
 /**
- * Builds a concise, human-readable Spanish description of the audit event.
+ * Builds a concise, human-readable Spanish description of the audit event,
+ * redacting overly technical Google Drive API strings into friendly Spanish copy.
+ *
+ * @param entry - Audit log record including action type and JSON `details`.
+ * @returns Localized summary sentence for UI tables and traceability drawers.
  */
 export function formatAuditDetail(entry: AuditLogEntry): string {
   const details = entry.details ?? {};
@@ -164,6 +174,9 @@ export function formatAuditDetail(entry: AuditLogEntry): string {
 
 /**
  * Resolves the actor display name for an audit log entry.
+ *
+ * @param entry - Audit log record.
+ * @returns Actor full name, fallback email, or system attribution label.
  */
 export function formatAuditActor(entry: AuditLogEntry): string {
   const name = entry.user_name?.trim();
@@ -182,6 +195,9 @@ export function formatAuditActor(entry: AuditLogEntry): string {
 
 /**
  * Formats an ISO timestamp into `dd/MM/yyyy HH:mm` for audit timelines and tables.
+ *
+ * @param isoDate - ISO-8601 timestamp string.
+ * @returns Formatted local timestamp, or `'—'` when missing or invalid.
  */
 export function formatAuditTimestamp(isoDate: string | null | undefined): string {
   if (!isoDate) {
@@ -203,6 +219,9 @@ export function formatAuditTimestamp(isoDate: string | null | undefined): string
  * Replaces Unicode characters unsupported by jsPDF's default WinAnsi font encoding
  * (arrows, em/en dashes, curly quotes) with ASCII-safe equivalents while preserving
  * standard Spanish accented characters.
+ *
+ * @param text - Input text intended for jsPDF rendering.
+ * @returns WinAnsi-safe string for PDF export tables.
  */
 export function sanitizeForPdf(text: string): string {
   return text

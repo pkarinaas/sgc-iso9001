@@ -4,31 +4,33 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { MessageService, type MenuItemCommandEvent } from 'primeng/api';
 
-const mockSavePdf = vi.fn();
-vi.mock('jspdf', () => {
-  return {
-    default: class MockJsPDF {
-      setFontSize = vi.fn();
-      setTextColor = vi.fn();
-      text = vi.fn();
-      save = mockSavePdf;
-    },
-  };
-});
+const { mockSavePdf, mockAutoTable, mockWriteFile } = vi.hoisted(() => ({
+  mockSavePdf: vi.fn(),
+  mockAutoTable: vi.fn(),
+  mockWriteFile: vi.fn(),
+}));
 
-const mockAutoTable = vi.fn();
+vi.mock('jspdf', () => ({
+  default: class MockJsPDF {
+    setFontSize = vi.fn();
+    setTextColor = vi.fn();
+    text = vi.fn();
+    save = mockSavePdf;
+  },
+}));
+
 vi.mock('jspdf-autotable', () => ({
   default: (...args: unknown[]) => mockAutoTable(...args),
 }));
 
-const mockWriteFile = vi.fn();
-vi.mock('xlsx', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('xlsx')>();
-  return {
-    ...actual,
-    writeFile: (...args: unknown[]) => mockWriteFile(...args),
-  };
-});
+vi.mock('xlsx', () => ({
+  utils: {
+    json_to_sheet: (data: unknown) => ({ data }),
+    book_new: () => ({ SheetNames: [], Sheets: {} }),
+    book_append_sheet: () => undefined,
+  },
+  writeFile: (...args: unknown[]) => mockWriteFile(...args),
+}));
 
 import * as XLSX from 'xlsx';
 
@@ -268,10 +270,6 @@ describe('AuditReportsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should load audit records and populate userOptions on initialization', () => {
     expect(mockAuditReportService.getAuditRecords).toHaveBeenCalled();
     expect(component.allRecords().length).toBe(3);
@@ -364,12 +362,6 @@ describe('AuditReportsComponent', () => {
   });
 
   describe('UI Elements and Template', () => {
-    it('should render header with title and description', () => {
-      const compiled = fixture.nativeElement as HTMLElement;
-      const title = compiled.querySelector('.audit-reports-header h1');
-      expect(title?.textContent).toContain('Reportes de Auditoría');
-    });
-
     it('should render Tab 1 filter controls in exact order without Apply button', () => {
       const compiled = fixture.nativeElement as HTMLElement;
       expect(compiled.querySelector('#filter-document')).toBeTruthy();

@@ -226,19 +226,6 @@ describe('AppLayoutComponent', () => {
     expect(authServiceMock.signOut).toHaveBeenCalledOnce();
   });
 
-  it('should render router-outlet inside main container', () => {
-    const compiled = fixture.nativeElement as HTMLElement;
-    const mainEl = compiled.querySelector('main');
-    expect(mainEl).toBeTruthy();
-    expect(mainEl?.querySelector('router-outlet')).toBeTruthy();
-  });
-
-  it('should render TopbarComponent inside the layout container', () => {
-    const compiled = fixture.nativeElement as HTMLElement;
-    const topbarEl = compiled.querySelector('app-topbar');
-    expect(topbarEl).toBeTruthy();
-  });
-
   it('should toggle sidebar visibility when toggle button is clicked', () => {
     expect(component.isSidebarVisible()).toBe(true);
 

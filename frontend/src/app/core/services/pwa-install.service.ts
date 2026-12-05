@@ -15,6 +15,11 @@ export interface BeforeInstallPromptEvent extends Event {
  * PwaInstallService captures the browser's `beforeinstallprompt` event so
  * the application can surface a subtle, on-demand install action once
  * installability criteria are met.
+ *
+ * Lifecycle invariants:
+ * - Intercepts and retains only the latest `beforeinstallprompt` event.
+ * - Clears state automatically upon `appinstalled` or single-use prompt consumption.
+ * - Unregisters window listeners via `DestroyRef` to prevent leaks in tests and teardown.
  */
 @Injectable({ providedIn: 'root' })
 export class PwaInstallService {

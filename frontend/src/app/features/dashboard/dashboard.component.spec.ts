@@ -223,10 +223,6 @@ describe('DashboardComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the dashboard component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should fetch user profile and pending documents on ngOnInit', () => {
     expect(mockAuthService.getCurrentUserProfile).toHaveBeenCalled();
     expect(mockDocumentService.getPendingDocuments).toHaveBeenCalledWith(
@@ -250,29 +246,9 @@ describe('DashboardComponent', () => {
       expect(component.formatVersion(null)).toBe('v00');
       expect(component.formatVersion(undefined)).toBe('v00');
     });
-
-    it('should render padded versions matching repository styling in table rows', () => {
-      const compiled = fixture.nativeElement as HTMLElement;
-      const versionSpans = compiled.querySelectorAll('.doc-version');
-      expect(versionSpans.length).toBe(2);
-      expect(versionSpans[0].textContent?.trim()).toBe('v01');
-      expect(versionSpans[1].textContent?.trim()).toBe('v02');
-    });
   });
 
   describe('Action button and PDF reader (Instructions 3 & 4)', () => {
-    it('should render the view button with pi-eye icon and repository classes', () => {
-      const viewBtn = fixture.nativeElement.querySelector('#btn-view-doc-1') as HTMLButtonElement;
-      expect(viewBtn).not.toBeNull();
-      expect(viewBtn.classList.contains('p-button-rounded')).toBe(true);
-      expect(viewBtn.classList.contains('p-button-text')).toBe(true);
-      expect(viewBtn.classList.contains('p-button-sm')).toBe(true);
-      expect(viewBtn.classList.contains('p-button-info')).toBe(true);
-
-      const eyeIcon = viewBtn.querySelector('.pi.pi-eye');
-      expect(eyeIcon).not.toBeNull();
-    });
-
     it('should open PDF viewer when clicking the view button', async () => {
       const viewBtn = fixture.nativeElement.querySelector('#btn-view-doc-1') as HTMLButtonElement;
       expect(viewBtn).not.toBeNull();

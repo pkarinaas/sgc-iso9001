@@ -9,6 +9,9 @@ import { AuthService } from '../services/auth.service';
  *
  * If unauthenticated, redirects to /login.
  * If unauthorized (inactive or missing any required role), redirects to /dashboard.
+ *
+ * @param route - Activated route snapshot containing optional `data['roles']` allowlist.
+ * @returns `true` if authenticated, active (`is_active === true`), and authorized; otherwise a redirect `UrlTree`.
  */
 export const roleGuard: CanActivateFn = async (route: ActivatedRouteSnapshot) => {
   const authService = inject(AuthService);
