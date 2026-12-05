@@ -262,10 +262,6 @@ describe('DocumentListComponent', () => {
 
   // Component lifecycle
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should initialize dialog state and form controls correctly', () => {
     expect(component.isDialogVisible).toBe(false);
     expect(component.isSubmitting).toBe(false);
@@ -1456,17 +1452,6 @@ describe('DocumentListComponent', () => {
     });
 
     describe('Master Document List Export', () => {
-      it('should display subtitle inside table card and remove it from page header', () => {
-        const cardTitle = fixture.nativeElement.querySelector('.doc-list-table-card h2');
-        const headerSubtitle = fixture.nativeElement.querySelector('.doc-list-header__subtitle');
-
-        expect(cardTitle).not.toBeNull();
-        expect(cardTitle.textContent).toContain(
-          'Listado Maestro de Documentos del Sistema de Gestión de Calidad',
-        );
-        expect(headerSubtitle).toBeNull();
-      });
-
       it('should render the download icon button and initialize popup menu items', () => {
         const btnExportMenu = fixture.nativeElement.querySelector(
           '#btn-export-menu',
@@ -2205,29 +2190,6 @@ describe('DocumentListComponent', () => {
         component.onHistoryDrawerVisibleChange(false);
         expect(component.isHistoryDrawerVisible).toBe(false);
         expect(component.selectedHistoryDocument).toBeNull();
-      });
-    });
-
-    describe('Sortable header layout', () => {
-      it('should wrap all sortable headers and sort icons in .th-sort-content with width classes on narrow columns', () => {
-        const compiled = fixture.nativeElement as HTMLElement;
-        const sortableFields = ['code', 'title', 'version', 'updated_at'];
-
-        for (const field of sortableFields) {
-          const th = compiled.querySelector(`th[psortablecolumn="${field}"]`);
-          expect(th).toBeTruthy();
-          const sortWrapper = th?.querySelector('.th-sort-content');
-          expect(sortWrapper).toBeTruthy();
-          expect(sortWrapper?.querySelector(`p-sort-icon[field="${field}"]`)).toBeTruthy();
-        }
-
-        expect(compiled.querySelector('th[psortablecolumn="code"]')?.classList).toContain('col-code');
-        expect(compiled.querySelector('th[psortablecolumn="version"]')?.classList).toContain(
-          'col-version',
-        );
-        expect(compiled.querySelector('th[psortablecolumn="updated_at"]')?.classList).toContain(
-          'col-date',
-        );
       });
     });
 

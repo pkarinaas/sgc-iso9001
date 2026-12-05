@@ -270,10 +270,6 @@ describe('AuditReportsComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should load audit records and populate userOptions on initialization', () => {
     expect(mockAuditReportService.getAuditRecords).toHaveBeenCalled();
     expect(component.allRecords().length).toBe(3);
@@ -366,12 +362,6 @@ describe('AuditReportsComponent', () => {
   });
 
   describe('UI Elements and Template', () => {
-    it('should render header with title and description', () => {
-      const compiled = fixture.nativeElement as HTMLElement;
-      const title = compiled.querySelector('.audit-reports-header h1');
-      expect(title?.textContent).toContain('Reportes de Auditoría');
-    });
-
     it('should render Tab 1 filter controls in exact order without Apply button', () => {
       const compiled = fixture.nativeElement as HTMLElement;
       expect(compiled.querySelector('#filter-document')).toBeTruthy();

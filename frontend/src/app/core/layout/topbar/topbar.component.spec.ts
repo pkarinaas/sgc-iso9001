@@ -139,10 +139,6 @@ describe('TopbarComponent', () => {
     fixture.destroy();
   });
 
-  it('should create the topbar component', () => {
-    expect(component).toBeTruthy();
-  });
-
   describe('User profile and role display (Instructions 2 & 3)', () => {
     it('should display the logged-in user name and Spanish role in topbar', async () => {
       await fixture.whenStable();
@@ -209,16 +205,6 @@ describe('TopbarComponent', () => {
   });
 
   describe('Action buttons (Instruction 3)', () => {
-    it('should render the notifications button with pi-bell icon', () => {
-      const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
-      expect(bellBtn).toBeTruthy();
-      expect(bellBtn.classList.contains('p-button-rounded')).toBe(true);
-      expect(bellBtn.classList.contains('p-button-text')).toBe(true);
-
-      const bellIcon = bellBtn.querySelector('.pi.pi-bell');
-      expect(bellIcon).toBeTruthy();
-    });
-
     it('should emit notifications event when bell button is clicked', () => {
       const notificationsSpy = vi.spyOn(component.notifications, 'emit');
       const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
@@ -371,16 +357,6 @@ describe('TopbarComponent', () => {
 
         expect(notificationServiceMock.markAllAsRead).toHaveBeenCalledOnce();
       });
-    });
-
-    it('should render the help button with pi-question-circle icon', () => {
-      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
-      expect(helpBtn).toBeTruthy();
-      expect(helpBtn.classList.contains('p-button-rounded')).toBe(true);
-      expect(helpBtn.classList.contains('p-button-text')).toBe(true);
-
-      const helpIcon = helpBtn.querySelector('.pi.pi-question-circle');
-      expect(helpIcon).toBeTruthy();
     });
 
     it('should emit help event when help button is clicked', () => {

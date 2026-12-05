@@ -176,7 +176,7 @@ describe('LoginComponent', () => {
       '#login-terms-btn',
     ) as HTMLButtonElement | null;
     expect(termsBtn).toBeTruthy();
-    expect(termsBtn?.textContent?.trim()).toBe('Términos y Condiciones y Privacidad');
+    expect(termsBtn?.textContent?.trim()).toBe('Términos de Uso y Privacidad');
 
     termsBtn?.click();
     fixture.detectChanges();

@@ -14,6 +14,10 @@ import { AuthService } from '../services/auth.service';
  *
  * Usage in route config:
  *   { path: 'dashboard', canActivate: [authGuard], ... }
+ *
+ * @returns `true` when both an active Auth session and an active `public.users` profile exist;
+ *          otherwise a `UrlTree` redirecting to `/login` (or `/login?reason=inactive` after
+ *          terminating any deactivated user session).
  */
 export const authGuard: CanActivateFn = async () => {
   const authService = inject(AuthService);

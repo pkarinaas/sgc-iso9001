@@ -165,7 +165,13 @@ function toUserFriendlySpanishError(
 
 /**
  * Exchanges a Google OAuth 2.0 Refresh Token for a short-lived access token.
- * Never logs client_secret, refresh_token, or the returned access_token.
+ * Security invariant: Never logs `client_secret`, `refresh_token`, or `access_token`.
+ *
+ * @param clientId - Google OAuth 2.0 Client ID.
+ * @param clientSecret - Google OAuth 2.0 Client Secret.
+ * @param refreshToken - Long-lived OAuth 2.0 refresh token authorized for Drive uploads.
+ * @returns Short-lived Google OAuth 2.0 bearer access token.
+ * @throws SyncStageError(`"auth"`) if token exchange fails or returns no access token.
  */
 async function getGoogleAccessToken(
   clientId: string,
@@ -243,7 +249,15 @@ function buildMultipartRelatedBody(
 }
 
 /**
- * Uploads the PDF binary to Google Drive API v3 and returns the created Drive file ID.
+ * Uploads raw PDF bytes to Google Drive API v3 (`supportsAllDrives=true`) as a
+ * multipart/related request and returns the created Drive file ID.
+ *
+ * @param accessToken - Google OAuth 2.0 bearer token.
+ * @param fileName - Normalized Drive display filename (`[CODE] Title (vXX).pdf`).
+ * @param folderId - Target Google Drive folder ID (`GOOGLE_DRIVE_FOLDER_ID`).
+ * @param pdfBytes - Binary PDF contents downloaded from Supabase Storage.
+ * @returns Newly created Google Drive file ID.
+ * @throws SyncStageError(`"drive"`) on network failure or non-2xx Drive response.
  */
 async function uploadPdfToGoogleDrive(
   accessToken: string,
@@ -299,7 +313,12 @@ async function uploadPdfToGoogleDrive(
 }
 
 /**
- * Persists a concise failure state into public.documents for UI reporting.
+ * Persists a concise Spanish failure message and `drive_sync_status = 'ERROR'` into
+ * `public.documents` so frontend polling surfaces actionable feedback to admins/approvers.
+ *
+ * @param adminClient - Supabase service-role client bypassing RLS.
+ * @param documentId - Target document primary key.
+ * @param message - Sanitized user-facing Spanish error string (truncated to 500 chars).
  */
 async function recordSyncError(
   adminClient: SupabaseClient,

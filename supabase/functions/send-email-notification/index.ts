@@ -64,6 +64,15 @@ interface ResendEmailPayload {
   text: string;
 }
 
+/**
+ * Serializes a JSON HTTP response with CORS headers.
+ * Webhook handlers intentionally return HTTP 200 on permanent errors so Supabase
+ * Database Webhooks do not enter infinite retry storms.
+ *
+ * @param body - Serializable JSON payload.
+ * @param status - HTTP status code (defaults to 200).
+ * @returns Standard Web `Response` with JSON content type and CORS headers.
+ */
 function jsonResponse(body: Record<string, unknown>, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,

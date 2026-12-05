@@ -18,8 +18,11 @@ const WATERMARK_SAFE_MARGIN_RATIO = 0.84;
 const WATERMARK_LINE_HEIGHT_MULTIPLIER = 1.45;
 
 /**
- * Formats a date as zero-padded `DD/MM/YYYY` in the Argentina timezone so
- * downloaded PDF watermarks never shift day due to UTC offsets.
+ * Formats a date as zero-padded `DD/MM/YYYY` in the Argentina timezone (`America/Argentina/Cordoba`,
+ * UTC-3 without DST) so downloaded PDF watermarks never shift day due to UTC offsets.
+ *
+ * @param date - Date instance to format (defaults to current timestamp).
+ * @returns Zero-padded date string formatted as `DD/MM/YYYY`.
  */
 export function formatWatermarkDate(date: Date = new Date()): string {
   const parts = new Intl.DateTimeFormat('es-AR', {
@@ -37,13 +40,20 @@ export function formatWatermarkDate(date: Date = new Date()): string {
 
 /**
  * Builds the Spanish PDF watermark legend containing the Argentina download date.
+ *
+ * @param date - Date instance stamped into the legend (defaults to current timestamp).
+ * @returns Full ISO 9001 non-controlled copy legend in Spanish.
  */
 export function buildWatermarkText(date: Date = new Date()): string {
   return `Copia no controlada, válida sólo para el día ${formatWatermarkDate(date)}, destruir pasada esa fecha.`;
 }
 
 /**
- * Splits the watermark legend into balanced lines for clean diagonal fitting across page sizes.
+ * Splits the watermark legend into balanced lines for clean diagonal fitting across
+ * WinAnsi-encoded PDF pages without clipping margins on portrait or landscape layouts.
+ *
+ * @param watermarkText - Full watermark legend returned by `buildWatermarkText`.
+ * @returns Ordered lines preserving trailing commas on intermediate segments.
  */
 export function buildWatermarkLines(watermarkText: string): readonly string[] {
   const segments = watermarkText.split(', ');
@@ -103,9 +113,15 @@ export class DocumentService {
   /**
    * Updates the lifecycle status of a document in `public.documents`.
    *
+   * Side effects:
+   * - When transitioning to `'APPROVED'`, sets `drive_sync_status: 'PENDING'` and clears
+   *   `drive_sync_error` so the `sync-document-to-drive` webhook backs up the approved PDF.
+   * - Database trigger `on_document_workflow_update` automatically inserts deduplicated
+   *   in-app/email notifications for active process assignees (except terminal states).
+   *
    * @param id - The ID of the document to update.
    * @param status - The new lifecycle status.
-   * @throws Error with message if DB update fails.
+   * @throws Error with localized Spanish message if DB update or RLS check fails.
    */
   async updateDocumentStatus(id: number | string, status: DocumentStatus): Promise<void> {
     const updatePayload: {

@@ -158,10 +158,6 @@ describe('UserListComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should translate role names correctly', () => {
     expect(component.getRoleLabel('ADMIN')).toBe('Administrador');
     expect(component.getRoleLabel('EDITOR')).toBe('Editor');

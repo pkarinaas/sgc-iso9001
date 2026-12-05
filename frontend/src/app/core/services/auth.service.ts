@@ -245,7 +245,10 @@ export class AuthService {
   }
 
   /**
-   * Returns `true` if the current authenticated user holds the specified role.
+   * Checks whether the authenticated user holds the specified canonical role.
+   *
+   * @param role - Case-insensitive role name (e.g., `'ADMIN'`, `'READER'`).
+   * @returns `true` when the normalized role exists in the active `userRoles` signal.
    */
   hasRole(role: string): boolean {
     const normalized = role.trim().toUpperCase();
@@ -256,7 +259,10 @@ export class AuthService {
   }
 
   /**
-   * Returns `true` if the current authenticated user holds at least one of the specified roles.
+   * Checks whether the authenticated user holds at least one of the supplied roles.
+   *
+   * @param roles - Allowed canonical role names evaluated as a union.
+   * @returns `true` if any role in `roles` is assigned to the user.
    */
   hasAnyRole(roles: readonly string[]): boolean {
     return roles.some((role) => this.hasRole(role));
@@ -648,6 +654,11 @@ export class AuthService {
    * Persists the authenticated user's acceptance of `CURRENT_TERMS_VERSION`
    * via the hardened `accept_terms_and_conditions` RPC and updates the in-memory
    * user profile Signal immediately so the blocking modal clears without reload.
+   *
+   * Immutability invariant: Once recorded for `CURRENT_TERMS_VERSION`, backend RPC
+   * rules preserve the original acceptance timestamp and version.
+   *
+   * @throws Error with localized Spanish message (`TERMS_ACCEPTANCE_ERROR_MESSAGE`) if the RPC fails.
    */
   async acceptTermsAndConditions(): Promise<void> {
     try {
@@ -684,6 +695,8 @@ export class AuthService {
    * Persists onboarding completion for the authenticated user via the
    * `complete_onboarding` RPC and updates the in-memory profile Signal
    * without disrupting the UI if the request fails.
+   *
+   * Side effect: Sets `has_completed_onboarding = true` on `currentUser` upon success.
    */
   async completeOnboarding(): Promise<void> {
     try {

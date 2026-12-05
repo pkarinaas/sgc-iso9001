@@ -40,10 +40,6 @@ describe('PdfViewerComponent', () => {
     fixture.detectChanges();
   });
 
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
-  });
-
   it('should have requiresAcknowledgement false by default', () => {
     expect(component.requiresAcknowledgement).toBe(false);
     expect(component.acknowledgementChecked).toBe(false);

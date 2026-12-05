@@ -15,6 +15,10 @@ export type { AppNotification, Notification };
  * It stores the latest notifications using Angular Signals, derives the unread count,
  * listens to Supabase Realtime INSERT and UPDATE events on the `notifications` table,
  * and provides methods to mark individual or all notifications as read.
+ *
+ * Security invariant: RLS restricts `authenticated` clients to `SELECT` and `UPDATE`
+ * on their own rows (`auth.uid() = user_id`); workflow and reminder notifications are
+ * created exclusively server-side by Postgres triggers and Edge Functions.
  */
 @Injectable({ providedIn: 'root' })
 export class NotificationService implements OnDestroy {

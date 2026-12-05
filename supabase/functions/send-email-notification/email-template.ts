@@ -39,7 +39,10 @@ export function escapeHtml(value: string): string {
 
 /**
  * Validates and normalizes the application URL from `APP_URL`, returning `null`
- * when missing, invalid, or set to a known placeholder domain.
+ * when missing, invalid, or set to a known placeholder/localhost host.
+ *
+ * @param rawAppUrl - Raw `APP_URL` environment variable value.
+ * @returns Normalized base URL without trailing slashes, or `null` if unsafe/unset.
  */
 export function resolveAppUrl(rawAppUrl: string | undefined): string | null {
   const trimmed = rawAppUrl?.trim();
@@ -73,6 +76,9 @@ export function resolveAppUrl(rawAppUrl: string | undefined): string | null {
 /**
  * Validates `EMAIL_FROM` from environment configuration, rejecting empty strings
  * or placeholder `@example.com` / `@yourdomain.com` addresses that Resend rejects.
+ *
+ * @param rawEmailFrom - Raw `EMAIL_FROM` secret (either `"Name <addr>"` or `"addr"`).
+ * @returns Trimmed sender header string, or `null` if invalid or placeholder.
  */
 export function resolveEmailFrom(rawEmailFrom: string | undefined): string | null {
   const trimmed = rawEmailFrom?.trim();
@@ -165,7 +171,12 @@ export function formatDocumentVersion(
 }
 
 /**
- * Builds the HTML email body for Resend transactional delivery.
+ * Builds the ISO 9001 HTML email body for Resend transactional delivery.
+ * All dynamic text fields are HTML-escaped; the CTA button is rendered only when
+ * `params.appUrl` resolves to a validated HTTPS/HTTP URL.
+ *
+ * @param params - Message copy, category, optional recipient/document metadata, and app URL.
+ * @returns Complete responsive HTML email document in Spanish.
  */
 export function buildEmailHtml(params: EmailTemplateParams): string {
   const safeGreeting = params.recipientName?.trim()
@@ -245,7 +256,10 @@ export function buildEmailHtml(params: EmailTemplateParams): string {
 }
 
 /**
- * Builds the matching plain-text email body to maximize inbox deliverability.
+ * Builds the matching plain-text email body (`text/plain`) to maximize inbox deliverability.
+ *
+ * @param params - Message copy, category, optional recipient/document metadata, and app URL.
+ * @returns Plain-text Spanish notification email body.
  */
 export function buildEmailText(params: EmailTemplateParams): string {
   const greeting = params.recipientName?.trim()
@@ -284,7 +298,11 @@ export function buildEmailText(params: EmailTemplateParams): string {
 }
 
 /**
- * Safely parses a raw Resend HTTP response body, returning `null` for empty or non-JSON responses.
+ * Safely parses a raw Resend HTTP response body, returning `null` for empty or non-JSON
+ * error responses (such as HTML 502/504 gateway pages).
+ *
+ * @param rawText - Raw HTTP response body text from Resend API.
+ * @returns Parsed JSON object, or `null` when empty or invalid JSON.
  */
 export function parseResendResponseBody(
   rawText: string,
