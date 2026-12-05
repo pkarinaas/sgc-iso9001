@@ -4,7 +4,7 @@
  */
 
 /** Allowed lifecycle states for a controlled document. */
-export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE';
+export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE' | 'DISCONTINUED';
 
 /** Allowed Google Drive synchronization states for an approved document. */
 export type DriveSyncStatus = 'PENDING' | 'SYNCED' | 'ERROR';
@@ -45,4 +45,13 @@ export interface Document {
   drive_synced_at?: string | null;
   created_at: string;
   updated_at: string;
+}
+
+/** Represents a row in the public.document_acknowledgements table. */
+export interface DocumentAcknowledgement {
+  id: string;
+  document_id: string | number;
+  user_id: string;
+  acknowledged_at?: string;
+  signature_hash?: string | null;
 }

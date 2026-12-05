@@ -1,7 +1,7 @@
 <header class="topbar-container" role="banner">
-  <!-- Left Side: Toggle button and Logo when sidebar is hidden -->
+  <!-- Left Side: Toggle button (desktop collapsed) and Logo when sidebar is hidden or on mobile -->
   <div class="topbar-left">
-    @if (!isSidebarVisible) {
+    @if (!isSidebarVisible && !isMobileViewport) {
       <button
         id="btn-open-sidebar"
         type="button"
@@ -12,6 +12,8 @@
       >
         <i class="pi pi-bars text-xl"></i>
       </button>
+    }
+    @if (!isSidebarVisible || isMobileViewport) {
       <span class="topbar-brand">SGC-ISO9001</span>
     }
   </div>
@@ -22,6 +24,7 @@
     <div class="notification-bell-wrapper">
       <button
         id="btn-notifications"
+        data-tour="topbar-notifications"
         type="button"
         pButton
         icon="pi pi-bell"
@@ -57,7 +60,7 @@
         '--p-popover-background': '#ffffff',
         '--p-popover-border-color': '#f1e4e8',
         '--p-popover-border-radius': '12px',
-        '--p-popover-content-padding': '0'
+        '--p-popover-content-padding': '0',
       }"
       [pt]="{ content: { style: { padding: '0' } } }"
     >
@@ -107,9 +110,10 @@
       </div>
     </p-popover>
 
-    <!-- Help / Tutorial Button -->
+    <!-- Help / Legal Menu Button & Dropdown -->
     <button
       id="btn-help"
+      data-tour="topbar-help"
       type="button"
       pButton
       icon="pi pi-question-circle"
@@ -117,24 +121,166 @@
       pTooltip="Ayuda"
       tooltipPosition="bottom"
       aria-label="Ayuda"
-      (click)="onHelpClick()"
+      (click)="helpPopover.toggle($event); onHelpClick()"
     >
       <i class="pi pi-question-circle text-lg"></i>
     </button>
 
-    <!-- User Information -->
-    <div class="user-profile-badge">
-      <div class="user-avatar" aria-hidden="true">
-        <i class="pi pi-user"></i>
+    <p-popover
+      #helpPopover
+      styleClass="help-popover"
+      [style]="{
+        width: '280px',
+        maxWidth: 'calc(100vw - 1.5rem)',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '10px',
+        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)',
+        '--p-popover-background': '#ffffff',
+        '--p-popover-border-color': '#e2e8f0',
+        '--p-popover-border-radius': '10px',
+        '--p-popover-content-padding': '0.35rem',
+      }"
+    >
+      <div class="help-menu" role="menu" aria-label="Menú de ayuda">
+        <button
+          id="btn-help-tour"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); onStartInteractiveTour()"
+        >
+          <i class="pi pi-compass" aria-hidden="true"></i>
+          <span>Iniciar tutorial interactivo</span>
+        </button>
+
+        <button
+          id="btn-help-faq"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); openFaqModal()"
+        >
+          <i class="pi pi-question-circle" aria-hidden="true"></i>
+          <span>Preguntas Frecuentes</span>
+        </button>
+
+        <button
+          id="btn-help-terms"
+          type="button"
+          role="menuitem"
+          class="help-menu-item"
+          (click)="helpPopover.hide(); openTermsModal()"
+        >
+          <i class="pi pi-shield" aria-hidden="true"></i>
+          <span>Términos de Uso y Privacidad</span>
+        </button>
+
+        @if (canInstallPwa()) {
+          <button
+            id="btn-help-install-pwa"
+            type="button"
+            role="menuitem"
+            class="help-menu-item"
+            (click)="helpPopover.hide(); onInstallPwa()"
+          >
+            <i class="pi pi-download" aria-hidden="true"></i>
+            <span>Instalar aplicación</span>
+          </button>
+        }
       </div>
-      <div class="user-details">
+    </p-popover>
+
+    <!-- User Information & Account Menu Trigger -->
+    <button
+      id="btn-user-menu"
+      type="button"
+      class="user-profile-badge"
+      aria-label="Menú de usuario"
+      aria-haspopup="menu"
+      (click)="userMenuPopover.toggle($event)"
+    >
+      <span class="user-avatar" [attr.title]="userName()" aria-hidden="true">
+        <i class="pi pi-user"></i>
+      </span>
+      <span class="user-details">
         <span class="user-profile-text">
           <span class="user-name">{{ userName() }}</span>
           <span class="user-separator">|</span>
-          <span class="user-role">{{ userRole() }}</span>
+          <span class="user-roles-group">
+            <span class="user-role">{{ userRole() }}</span>
+            @if (extraRolesCount() > 0) {
+              <span
+                id="user-role-extra-badge"
+                class="user-role-extra"
+                [pTooltip]="allRolesTooltip()"
+                tooltipPosition="bottom"
+                [attr.aria-label]="allRolesTooltip()"
+              >
+                +{{ extraRolesCount() }}
+              </span>
+            }
+          </span>
         </span>
+      </span>
+    </button>
+
+    <p-popover
+      #userMenuPopover
+      styleClass="user-menu-popover"
+      [style]="{
+        width: '240px',
+        maxWidth: 'calc(100vw - 1.5rem)',
+        background: '#ffffff',
+        border: '1px solid #e2e8f0',
+        borderRadius: '10px',
+        boxShadow: '0 10px 25px -5px rgba(15, 23, 42, 0.1)',
+        '--p-popover-background': '#ffffff',
+        '--p-popover-border-color': '#e2e8f0',
+        '--p-popover-border-radius': '10px',
+        '--p-popover-content-padding': '0.5rem',
+      }"
+    >
+      <div id="user-menu-panel" class="user-menu-panel" role="menu" aria-label="Menú de usuario">
+        <div class="user-menu-header">
+          <span class="user-menu-name">{{ userName() }}</span>
+          <div class="user-menu-roles">
+            @for (roleLabel of userRoleLabels(); track roleLabel) {
+              <span class="user-menu-role-pill">{{ roleLabel }}</span>
+            }
+          </div>
+        </div>
+        <div class="user-menu-divider" role="separator"></div>
+        <button
+          id="btn-topbar-logout"
+          type="button"
+          role="menuitem"
+          class="user-menu-logout-btn"
+          (click)="userMenuPopover.hide(); onLogoutClick()"
+        >
+          <i class="pi pi-sign-out" aria-hidden="true"></i>
+          <span>Cerrar sesión</span>
+        </button>
       </div>
-    </div>
+    </p-popover>
   </div>
 </header>
 
+@if (isFaqModalVisible()) {
+  <app-faq-modal
+    [visible]="isFaqModalVisible()"
+    (visibleChange)="isFaqModalVisible.set($event)"
+    (closed)="closeFaqModal()"
+  />
+}
+
+@if (isTermsModalVisible()) {
+  <app-terms-modal
+    [visible]="isTermsModalVisible()"
+    (visibleChange)="isTermsModalVisible.set($event)"
+    mode="readonly"
+    [acceptedAt]="termsAcceptedAt()"
+    [acceptedVersion]="termsAcceptedVersion()"
+    (closed)="closeTermsModal()"
+  />
+}

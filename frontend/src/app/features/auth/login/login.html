@@ -97,6 +97,17 @@
         }
       </div>
 
+      <!-- Forgot password link -->
+      <div class="login-card__forgot">
+        <a
+          id="login-forgot-password-link"
+          routerLink="/forgot-password"
+          class="login-card__forgot-link"
+        >
+          Olvidé mi contraseña
+        </a>
+      </div>
+
       <!-- Submit button -->
       <button
         pButton
@@ -112,5 +123,23 @@
         <span class="p-button-label">Iniciar Sesión</span>
       </button>
     </form>
+
+    <div class="login-card__legal-footer">
+      <button
+        id="login-terms-btn"
+        type="button"
+        class="login-card__legal-link"
+        (click)="openTermsModal()"
+      >
+        Términos de Uso y Privacidad
+      </button>
+    </div>
   </p-card>
 </main>
+
+<app-terms-modal
+  [visible]="isTermsModalVisible()"
+  (visibleChange)="isTermsModalVisible.set($event)"
+  mode="readonly"
+  (closed)="closeTermsModal()"
+/>

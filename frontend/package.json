@@ -23,6 +23,7 @@
     "@primeng/themes": "^21.0.4",
     "@supabase/supabase-js": "^2.117.3",
     "chart.js": "^4.6.1",
+    "driver.js": "^1.14.0",
     "file-saver": "^2.0.5",
     "jspdf": "^4.2.1",
     "jspdf-autotable": "^5.0.9",

@@ -1,4 +1,4 @@
-import { Component, inject, OnInit, signal, ViewChild } from '@angular/core';
+import { Component, computed, inject, OnInit, signal, ViewChild } from '@angular/core';
 import { DatePipe } from '@angular/common';
 import { FormsModule, ReactiveFormsModule, FormBuilder, Validators } from '@angular/forms';
 import { Table, TableModule } from 'primeng/table';
@@ -14,8 +14,15 @@ import { PasswordModule } from 'primeng/password';
 import { ConfirmDialog } from 'primeng/confirmdialog';
 import { MessageService, ConfirmationService } from 'primeng/api';
 import { UserService } from '../../../core/services/user.service';
-import type { Role, User } from '../../../core/models/user.model';
-import { PROCESS_AREAS } from '../../../core/constants/process-area.constant';
+import { ProcessService } from '../../../core/services/process.service';
+import {
+  extractRoleIds,
+  extractRoleNames,
+  formatRoleLabel,
+  type Role,
+  type User,
+} from '../../../core/models/user.model';
+import type { Process } from '../../../core/models/process.model';
 
 /** Severity levels accepted by PrimeNG's <p-tag> component. */
 type TagSeverity = 'success' | 'info' | 'warn' | 'danger' | 'secondary' | 'contrast';
@@ -59,6 +66,7 @@ interface FilterOption<T> {
 })
 export class UserListComponent implements OnInit {
   readonly userService = inject(UserService);
+  readonly processService = inject(ProcessService);
   private readonly fb = inject(FormBuilder);
   private readonly messageService = inject(MessageService);
   private readonly confirmationService = inject(ConfirmationService);
@@ -91,7 +99,7 @@ export class UserListComponent implements OnInit {
     full_name: ['', [Validators.required, Validators.minLength(3)]],
     email: ['', [Validators.required, Validators.email]],
     password: [''],
-    role_id: [null as number | null, Validators.required],
+    role_ids: [[] as number[], [Validators.required]],
     assigned_processes: [[] as string[], [Validators.required]],
   });
 
@@ -103,13 +111,31 @@ export class UserListComponent implements OnInit {
   /** Currently selected role filter option (null = show all). */
   selectedRole: string | null = null;
 
+  /** Reactive signal backing the role dropdown filter for multi-role matching. */
+  private readonly selectedRoleFilter = signal<string | null>(null);
+
+  /** Users filtered by the selected role across all roles assigned to each user. */
+  readonly filteredUsers = computed<User[]>(() => {
+    const users = this.userService.users();
+    const targetRole = this.selectedRoleFilter()?.trim().toUpperCase();
+    if (!targetRole) {
+      return users;
+    }
+    return users.filter((user) => this.getUserRoleNames(user).includes(targetRole));
+  });
+
   /** Currently selected status filter option (null = show all). */
   selectedStatus: boolean | null = null;
 
   // Dropdown option lists
 
-  /** Available process/area options for user assignment. */
-  readonly processAreaOptions = PROCESS_AREAS;
+  /** Assigned process codes currently attached to the user being edited. */
+  private readonly editingAssignedProcesses = signal<string[]>([]);
+
+  /** Available process options loaded dynamically from ProcessService. */
+  readonly processOptions = computed<Process[]>(() =>
+    this.processService.getSelectableProcesses(this.editingAssignedProcesses()),
+  );
 
   /** Role options derived from UserService signals after loadRoles(). */
   get roleOptions(): FilterOption<string | null>[] {
@@ -140,9 +166,11 @@ export class UserListComponent implements OnInit {
   // Lifecycle
 
   async ngOnInit(): Promise<void> {
-    // Load roles first (used by the filter dropdown) then users.
-    await this.userService.loadRoles();
-    await this.userService.loadUsers();
+    await Promise.all([
+      this.userService.loadRoles(),
+      this.userService.loadUsers(),
+      this.processService.getProcesses(true).catch(() => []),
+    ]);
   }
 
   // Dialog actions
@@ -152,11 +180,12 @@ export class UserListComponent implements OnInit {
    * Resets the form, sets password as required, and clears edit state.
    */
   openCreateDialog(): void {
+    this.editingAssignedProcesses.set([]);
     this.userForm.reset({
       full_name: '',
       email: '',
       password: '',
-      role_id: null,
+      role_ids: [],
       assigned_processes: [],
     });
     this.userForm.controls.email.enable();
@@ -185,12 +214,13 @@ export class UserListComponent implements OnInit {
    * @param user - The user record to edit.
    */
   openEditDialog(user: User): void {
+    this.editingAssignedProcesses.set(user.assigned_processes ?? []);
     this.userForm.reset();
 
     this.userForm.patchValue({
       full_name: user.full_name,
       email: user.email,
-      role_id: user.role_id,
+      role_ids: extractRoleIds(user),
       assigned_processes: user.assigned_processes ?? [],
     });
 
@@ -211,6 +241,7 @@ export class UserListComponent implements OnInit {
     this.isDialogVisible.set(false);
     this.isEditMode.set(false);
     this.selectedUserId.set(null);
+    this.editingAssignedProcesses.set([]);
     this.userForm.reset();
   }
 
@@ -226,13 +257,13 @@ export class UserListComponent implements OnInit {
 
     this.isSaving.set(true);
 
-    const { full_name, email, password, role_id, assigned_processes } = this.userForm.getRawValue();
+    const { full_name, email, password, role_ids, assigned_processes } = this.userForm.getRawValue();
     let result: { error: string | null };
 
     if (this.isEditMode()) {
       result = await this.userService.updateUser(this.selectedUserId()!, {
         full_name,
-        role_id: role_id!,
+        role_ids: role_ids ?? [],
         assigned_processes: assigned_processes ?? [],
       });
     } else {
@@ -240,7 +271,7 @@ export class UserListComponent implements OnInit {
         email,
         password,
         full_name,
-        role_id: role_id!,
+        role_ids: role_ids ?? [],
         assigned_processes: assigned_processes ?? [],
       });
     }
@@ -259,8 +290,8 @@ export class UserListComponent implements OnInit {
         severity: 'success',
         summary: 'Éxito',
         detail: this.isEditMode()
-          ? 'Empleado actualizado correctamente.'
-          : 'Empleado creado correctamente.',
+          ? 'Usuario actualizado correctamente.'
+          : 'Usuario creado correctamente.',
         life: 4000,
       });
       this.closeDialog();
@@ -276,14 +307,10 @@ export class UserListComponent implements OnInit {
     this.usersTable.filterGlobal(input.value, 'contains');
   }
 
-  /** Applies the role column filter when the dropdown selection changes. */
+  /** Applies the role filter when the dropdown selection changes. */
   onRoleFilterChange(value: string | null): void {
     this.selectedRole = value;
-    if (value) {
-      this.usersTable.filter(value, 'roles.name', 'equals');
-    } else {
-      this.usersTable.filter(null, 'roles.name', 'equals');
-    }
+    this.selectedRoleFilter.set(value);
   }
 
   /** Applies the status column filter when the dropdown selection changes. */
@@ -298,6 +325,11 @@ export class UserListComponent implements OnInit {
 
   // Display helpers
 
+  /** Returns all normalized role codes assigned to a user in priority order. */
+  getUserRoleNames(user: User): string[] {
+    return extractRoleNames(user);
+  }
+
   /**
    * Returns the PrimeNG Tag severity for a given role name.
    * Colours are chosen to convey authority level at a glance.
@@ -308,21 +340,14 @@ export class UserListComponent implements OnInit {
       APPROVER: 'warn',
       REVIEWER: 'info',
       EDITOR: 'secondary',
-      VIEWER: 'contrast',
+      READER: 'contrast',
     };
     return map[roleName ?? ''] ?? 'secondary';
   }
 
   /** Maps database role codes to their Spanish UI labels. */
   getRoleLabel(roleName: string | undefined): string {
-    const labels: Record<string, string> = {
-      ADMIN: 'Administrador',
-      APPROVER: 'Aprobador',
-      REVIEWER: 'Revisor',
-      EDITOR: 'Editor',
-      VIEWER: 'Lector',
-    };
-    return labels[roleName ?? ''] ?? roleName ?? '—';
+    return roleName ? formatRoleLabel(roleName) : '—';
   }
 
   /**
@@ -336,7 +361,7 @@ export class UserListComponent implements OnInit {
     this.confirmationService.confirm({
       header: isActive ? 'Confirmar Desactivación' : 'Confirmar Activación',
       message: isActive
-        ? `¿Está seguro de que desea desactivar la cuenta de ${user.full_name}? El empleado no podrá acceder al sistema.`
+        ? `¿Está seguro de que desea desactivar la cuenta de ${user.full_name}? El usuario no podrá acceder al sistema.`
         : `¿Está seguro de que desea reactivar la cuenta de ${user.full_name}?`,
       icon: 'pi pi-exclamation-triangle',
       acceptLabel: 'Sí, continuar',

@@ -114,6 +114,26 @@
   margin-bottom: 0.5rem;
 }
 
+/* Forgot password link */
+.login-card__forgot {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: -0.625rem;
+}
+
+.login-card__forgot-link {
+  color: var(--sgc-primary, #881337);
+  font-size: 0.875rem;
+  font-weight: 500;
+  text-decoration: none;
+  transition: color 0.15s ease;
+}
+
+.login-card__forgot-link:hover {
+  color: var(--sgc-primary-hover, #9f1239);
+  text-decoration: underline;
+}
+
 /* Submit button */
 .login-card__submit {
   width: 100%;
@@ -146,4 +166,34 @@
 
 :host ::ng-deep .login-card__submit button[pButton]:active:not(:disabled) {
   transform: translateY(0);
+}
+
+/* Legal consultation footer link */
+.login-card__legal-footer {
+  margin-top: 1rem;
+  padding-top: 0.875rem;
+  border-top: 1px solid #f1f5f9;
+  text-align: center;
+}
+
+.login-card__legal-link {
+  background: transparent;
+  border: none;
+  padding: 0.125rem 0.25rem;
+  color: #64748b;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  transition: color 0.15s ease;
+}
+
+.login-card__legal-link:hover {
+  color: #881337;
+  text-decoration: underline;
+}
+
+@media (max-width: 480px) {
+  .login-card__header {
+    padding: 1.5rem 1.25rem 0;
+  }
 }

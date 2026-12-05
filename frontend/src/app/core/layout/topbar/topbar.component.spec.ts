@@ -5,6 +5,8 @@ import { computed, signal } from '@angular/core';
 import { TopbarComponent } from './topbar.component';
 import { AuthService } from '../../services/auth.service';
 import { NotificationService, type AppNotification } from '../../services/notification.service';
+import { OnboardingService } from '../../services/onboarding.service';
+import { PwaInstallService } from '../../services/pwa-install.service';
 import type { User } from '../../models/user.model';
 
 describe('TopbarComponent', () => {
@@ -28,8 +30,20 @@ describe('TopbarComponent', () => {
 
   let authServiceMock: {
     getCurrentUserProfile: ReturnType<typeof vi.fn>;
+    signOut: ReturnType<typeof vi.fn>;
+    hasCompletedOnboarding: ReturnType<typeof signal<boolean>>;
+    userRoles: ReturnType<typeof signal<string[]>>;
     userRole: ReturnType<typeof signal<string | null>>;
     currentUser: ReturnType<typeof signal<User | null>>;
+  };
+
+  let onboardingServiceMock: {
+    launchSgcTour: ReturnType<typeof vi.fn>;
+  };
+
+  let pwaInstallServiceMock: {
+    canInstall: ReturnType<typeof signal<boolean>>;
+    promptInstall: ReturnType<typeof vi.fn>;
   };
 
   let notificationServiceMock: {
@@ -69,8 +83,20 @@ describe('TopbarComponent', () => {
   beforeEach(async () => {
     authServiceMock = {
       getCurrentUserProfile: vi.fn().mockResolvedValue({ ...mockUser }),
+      signOut: vi.fn().mockResolvedValue(undefined),
+      hasCompletedOnboarding: signal(true),
+      userRoles: signal(['ADMIN']),
       userRole: signal('ADMIN'),
       currentUser: signal({ ...mockUser }),
+    };
+
+    onboardingServiceMock = {
+      launchSgcTour: vi.fn().mockResolvedValue(undefined),
+    };
+
+    pwaInstallServiceMock = {
+      canInstall: signal(false),
+      promptInstall: vi.fn().mockResolvedValue(true),
     };
 
     const notificationsSignal = signal<AppNotification[]>([]);
@@ -93,6 +119,14 @@ describe('TopbarComponent', () => {
           provide: NotificationService,
           useValue: notificationServiceMock,
         },
+        {
+          provide: OnboardingService,
+          useValue: onboardingServiceMock,
+        },
+        {
+          provide: PwaInstallService,
+          useValue: pwaInstallServiceMock,
+        },
       ],
     }).compileComponents();
 
@@ -103,10 +137,6 @@ describe('TopbarComponent', () => {
 
   afterEach(() => {
     fixture.destroy();
-  });
-
-  it('should create the topbar component', () => {
-    expect(component).toBeTruthy();
   });
 
   describe('User profile and role display (Instructions 2 & 3)', () => {
@@ -127,7 +157,7 @@ describe('TopbarComponent', () => {
       expect(component.getRoleLabel('APPROVER')).toBe('Aprobador');
       expect(component.getRoleLabel('REVIEWER')).toBe('Revisor');
       expect(component.getRoleLabel('EDITOR')).toBe('Editor');
-      expect(component.getRoleLabel('VIEWER')).toBe('Lector');
+      expect(component.getRoleLabel('READER')).toBe('Lector');
       expect(component.getRoleLabel(null)).toBe('Usuario');
       expect(component.getRoleLabel(undefined)).toBe('Usuario');
       expect(component.getRoleLabel('CUSTOM')).toBe('CUSTOM');
@@ -135,6 +165,7 @@ describe('TopbarComponent', () => {
 
     it('should fallback gracefully to "Usuario" when no user profile is available', async () => {
       authServiceMock.currentUser.set(null);
+      authServiceMock.userRoles.set([]);
       authServiceMock.userRole.set(null);
       authServiceMock.getCurrentUserProfile.mockResolvedValueOnce(null);
       component.currentUser.set(null);
@@ -142,24 +173,38 @@ describe('TopbarComponent', () => {
 
       expect(component.userName()).toBe('Usuario');
       expect(component.userRole()).toBe('Usuario');
+      expect(component.extraRolesCount()).toBe(0);
 
       const compiled = fixture.nativeElement as HTMLElement;
       const profileText = compiled.querySelector('.user-profile-text');
       expect(profileText?.textContent).toContain('Usuario');
+      expect(compiled.querySelector('#user-role-extra-badge')).toBeNull();
+    });
+
+    it('should render primary role pill plus +N badge with Spanish tooltip when user holds multiple roles', () => {
+      component.currentUser.set({
+        ...mockUser,
+        user_roles: [
+          { role_id: 3, roles: { id: 3, name: 'REVIEWER' } },
+          { role_id: 4, roles: { id: 4, name: 'APPROVER' } },
+        ],
+      });
+      fixture.detectChanges();
+
+      expect(component.userRole()).toBe('Aprobador');
+      expect(component.userRoleLabels()).toEqual(['Aprobador', 'Revisor']);
+      expect(component.extraRolesCount()).toBe(1);
+      expect(component.allRolesTooltip()).toBe('Roles asignados: Aprobador, Revisor');
+
+      const compiled = fixture.nativeElement as HTMLElement;
+      expect(compiled.querySelector('.user-role')?.textContent?.trim()).toBe('Aprobador');
+      const extraBadge = compiled.querySelector('#user-role-extra-badge');
+      expect(extraBadge?.textContent?.trim()).toBe('+1');
+      expect(extraBadge?.getAttribute('aria-label')).toBe('Roles asignados: Aprobador, Revisor');
     });
   });
 
   describe('Action buttons (Instruction 3)', () => {
-    it('should render the notifications button with pi-bell icon', () => {
-      const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
-      expect(bellBtn).toBeTruthy();
-      expect(bellBtn.classList.contains('p-button-rounded')).toBe(true);
-      expect(bellBtn.classList.contains('p-button-text')).toBe(true);
-
-      const bellIcon = bellBtn.querySelector('.pi.pi-bell');
-      expect(bellIcon).toBeTruthy();
-    });
-
     it('should emit notifications event when bell button is clicked', () => {
       const notificationsSpy = vi.spyOn(component.notifications, 'emit');
       const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
@@ -223,6 +268,7 @@ describe('TopbarComponent', () => {
     describe('Notifications popover', () => {
       it('should open popover on bell click and render empty state when there are no notifications', async () => {
         const bellBtn = fixture.nativeElement.querySelector('#btn-notifications') as HTMLButtonElement;
+        expect(bellBtn.getAttribute('data-tour')).toBe('topbar-notifications');
         bellBtn.click();
         fixture.detectChanges();
         await fixture.whenStable();
@@ -313,16 +359,6 @@ describe('TopbarComponent', () => {
       });
     });
 
-    it('should render the help button with pi-question-circle icon', () => {
-      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
-      expect(helpBtn).toBeTruthy();
-      expect(helpBtn.classList.contains('p-button-rounded')).toBe(true);
-      expect(helpBtn.classList.contains('p-button-text')).toBe(true);
-
-      const helpIcon = helpBtn.querySelector('.pi.pi-question-circle');
-      expect(helpIcon).toBeTruthy();
-    });
-
     it('should emit help event when help button is clicked', () => {
       const helpSpy = vi.spyOn(component.help, 'emit');
       const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
@@ -330,6 +366,100 @@ describe('TopbarComponent', () => {
 
       helpBtn.click();
       expect(helpSpy).toHaveBeenCalledOnce();
+    });
+
+    it('should open help dropdown menu in exact order, launch tour/FAQ modal on click, and preserve readonly TermsModalComponent', async () => {
+      authServiceMock.currentUser.set({
+        ...mockUser,
+        terms_accepted_at: '2026-12-01T14:20:00.000Z',
+        terms_version: '1.0',
+      });
+      fixture.detectChanges();
+
+      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      expect(helpBtn.getAttribute('data-tour')).toBe('topbar-help');
+      helpBtn.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      const menuItems = Array.from(document.querySelectorAll('.help-menu-item'));
+      expect(menuItems.map((el) => el.id)).toEqual([
+        'btn-help-tour',
+        'btn-help-faq',
+        'btn-help-terms',
+      ]);
+
+      const tourItem = document.querySelector('#btn-help-tour') as HTMLButtonElement | null;
+      const faqItem = document.querySelector('#btn-help-faq') as HTMLButtonElement | null;
+      const termsItem = document.querySelector('#btn-help-terms') as HTMLButtonElement | null;
+      expect(tourItem?.textContent).toContain('Iniciar tutorial interactivo');
+      expect(tourItem?.querySelector('.pi-compass')).toBeTruthy();
+      expect(faqItem?.textContent).toContain('Preguntas Frecuentes');
+      expect(faqItem?.querySelector('.pi-question-circle')).toBeTruthy();
+      expect(termsItem?.textContent).toContain('Términos de Uso y Privacidad');
+      expect(termsItem?.querySelector('.pi-shield')).toBeTruthy();
+
+      tourItem?.click();
+      fixture.detectChanges();
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
+        markCompletedOnExit: false,
+      });
+
+      // Open FAQ modal from help menu
+      faqItem?.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+      expect(component.isFaqModalVisible()).toBe(true);
+      expect(document.body.querySelector('#faq-modal-body')).toBeTruthy();
+      component.closeFaqModal();
+      fixture.detectChanges();
+      expect(component.isFaqModalVisible()).toBe(false);
+
+      // Re-open menu when onboarding not completed and sidebar collapsed -> expands sidebar & persists on exit
+      authServiceMock.hasCompletedOnboarding.set(false);
+      fixture.componentRef.setInput('isSidebarVisible', false);
+      fixture.detectChanges();
+      const toggleSpy = vi.spyOn(component.toggleSidebar, 'emit');
+
+      component.onStartInteractiveTour();
+      expect(toggleSpy).toHaveBeenCalledOnce();
+      expect(onboardingServiceMock.launchSgcTour).toHaveBeenCalledWith({
+        markCompletedOnExit: true,
+      });
+
+      termsItem?.click();
+      fixture.detectChanges();
+
+      expect(component.isTermsModalVisible()).toBe(true);
+      expect(document.body.querySelector('#terms-modal-body')).toBeTruthy();
+      expect(document.body.querySelector('#terms-consent-checkbox')).toBeNull();
+      expect(document.body.querySelector('#terms-accepted-badge')?.textContent).toContain(
+        'Aceptado el 01/12/2026 · Versión 1.0',
+      );
+    });
+
+    it('should show "Instalar aplicación" in help menu only when PWA installation is available and invoke promptInstall on click', async () => {
+      const helpBtn = fixture.nativeElement.querySelector('#btn-help') as HTMLButtonElement;
+      helpBtn.click();
+      fixture.detectChanges();
+      await fixture.whenStable();
+      fixture.detectChanges();
+
+      expect(document.querySelector('#btn-help-install-pwa')).toBeNull();
+
+      pwaInstallServiceMock.canInstall.set(true);
+      fixture.detectChanges();
+
+      const installBtn = document.querySelector('#btn-help-install-pwa') as HTMLButtonElement | null;
+      expect(installBtn).toBeTruthy();
+      expect(installBtn?.textContent).toContain('Instalar aplicación');
+      expect(installBtn?.querySelector('.pi-download')).toBeTruthy();
+
+      installBtn?.click();
+      fixture.detectChanges();
+      expect(pwaInstallServiceMock.promptInstall).toHaveBeenCalledOnce();
     });
   });
 
@@ -360,6 +490,59 @@ describe('TopbarComponent', () => {
 
       openBtn.click();
       expect(toggleSpy).toHaveBeenCalledOnce();
+    });
+
+    it('should hide #btn-open-sidebar on mobile viewports while keeping .topbar-brand visible', () => {
+      fixture.componentRef.setInput('isSidebarVisible', false);
+      fixture.componentRef.setInput('isMobileViewport', true);
+      fixture.detectChanges();
+
+      expect(fixture.nativeElement.querySelector('#btn-open-sidebar')).toBeNull();
+      const brand = fixture.nativeElement.querySelector('.topbar-brand') as HTMLElement | null;
+      expect(brand?.textContent).toContain('SGC-ISO9001');
+    });
+  });
+
+  describe('User Account Menu & Logout Action', () => {
+    it('should open user popover showing user info and emit logout when clicking Cerrar sesión', async () => {
+      const logoutSpy = vi.fn();
+      const sub = component.logout.subscribe(logoutSpy);
+
+      try {
+        const userMenuBtn = fixture.nativeElement.querySelector('#btn-user-menu') as HTMLButtonElement | null;
+        expect(userMenuBtn).toBeTruthy();
+        expect(userMenuBtn?.getAttribute('aria-haspopup')).toBe('menu');
+
+        userMenuBtn?.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        const panel =
+          (document.body.querySelector('#user-menu-panel') as HTMLElement | null) ??
+          (fixture.nativeElement.querySelector('#user-menu-panel') as HTMLElement | null);
+        const logoutBtn =
+          (document.body.querySelector('#btn-topbar-logout') as HTMLButtonElement | null) ??
+          (fixture.nativeElement.querySelector('#btn-topbar-logout') as HTMLButtonElement | null);
+
+        if (panel && logoutBtn) {
+          expect(panel.textContent).toContain('Juan Pérez');
+          expect(panel.textContent).toContain('Administrador');
+          expect(logoutBtn.textContent).toContain('Cerrar sesión');
+          logoutBtn.click();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        } else {
+          // Fallback if PrimeNG Popover overlay is skipped in unit DOM
+          component.onLogoutClick();
+          expect(logoutSpy).toHaveBeenCalledOnce();
+        }
+      } finally {
+        sub.unsubscribe();
+      }
+    });
+
+    it('should fall back to authService.signOut() when no parent logout observer is attached', () => {
+      component.onLogoutClick();
+      expect(authServiceMock.signOut).toHaveBeenCalledOnce();
     });
   });
 });

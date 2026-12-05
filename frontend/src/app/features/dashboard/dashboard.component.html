@@ -2,12 +2,20 @@
 
 <section class="dashboard-container">
   <!-- Dashboard Header -->
-  <header class="dashboard-header mb-6">
+  <header class="dashboard-header mb-4">
     <h1 class="text-2xl font-bold text-gray-800 m-0">Dashboard</h1>
     <p class="text-sm text-gray-500 mt-1 m-0">
       Panel principal del Sistema de Gestión de la Calidad
     </p>
   </header>
+
+  <!-- Global Date Range Filter -->
+  <div class="mb-6">
+    <app-dashboard-date-filter
+      (dateRangeChange)="onDateRangeChange($event)"
+      (invalidStateChange)="onDateRangeInvalidChange($event)"
+    />
+  </div>
 
   <!-- Section: Analytics & Metrics - Admin Only -->
   @if (isAdmin) {
@@ -26,6 +34,30 @@
               <i class="pi pi-spin pi-spinner text-2xl mb-2 text-[#800020]"></i>
               <p class="text-sm text-gray-500 m-0">Cargando métricas...</p>
             </div>
+          } @else if (!hasDocumentsData()) {
+            <div class="chart-empty-state" id="chart-empty-state">
+              <div class="chart-empty-state__icon" aria-hidden="true">
+                <i
+                  class="pi"
+                  [class.pi-calendar-times]="hasActiveDateFilter()"
+                  [class.pi-chart-pie]="!hasActiveDateFilter()"
+                ></i>
+              </div>
+              <h4 class="chart-empty-state__title">
+                {{
+                  hasActiveDateFilter()
+                    ? 'Sin documentos en el período seleccionado'
+                    : 'No hay documentos registrados'
+                }}
+              </h4>
+              <p class="chart-empty-state__helper">
+                {{
+                  hasActiveDateFilter()
+                    ? 'Ajustá el rango de fechas o limpiá el filtro para ver el historial completo.'
+                    : 'Los documentos cargados aparecerán distribuidos aquí según su estado.'
+                }}
+              </p>
+            </div>
           } @else {
             <div class="chart-wrapper">
               <canvas #dashboardChart id="dashboard-chart-canvas"></canvas>
@@ -35,7 +67,7 @@
 
         <!-- Card 2: Total Acknowledgements & Adherence Summary -->
         <div class="dashboard-card summary-card" id="card-total-acknowledgements">
-          <div class="flex items-center justify-between mb-2">
+          <div class="flex flex-wrap items-center justify-between gap-2 mb-2">
             <div class="flex items-center gap-3">
               <div class="metric-icon-wrapper">
                 <i class="pi pi-check-circle text-2xl"></i>
@@ -47,18 +79,29 @@
                 </h3>
               </div>
             </div>
-            <span class="adherence-badge" id="badge-adherence">
-              {{ adherencePercentage }}% de Adherencia
+            <span
+              class="adherence-badge"
+              [class.adherence-badge--neutral]="isAcknowledgementsFilteredEmpty()"
+              id="badge-adherence"
+            >
+              {{
+                isAcknowledgementsFilteredEmpty()
+                  ? 'Sin registros'
+                  : adherencePercentage + '% de Adherencia'
+              }}
             </span>
           </div>
 
           <!-- Progress Bar -->
           <div class="adherence-progress-wrapper my-3">
-            <p-progressbar [value]="adherencePercentage" [showValue]="false"></p-progressbar>
+            <p-progressbar
+              [value]="isAcknowledgementsFilteredEmpty() ? 0 : adherencePercentage"
+              [showValue]="false"
+            ></p-progressbar>
           </div>
 
           <!-- Text Breakdown -->
-          <div class="flex items-center justify-between text-xs text-gray-500 font-medium pt-1">
+          <div class="flex flex-wrap items-center justify-between gap-2 text-xs text-gray-500 font-medium pt-1">
             <span
               class="flex items-center gap-1 text-emerald-700 font-semibold"
               id="text-breakdown-completed"
@@ -76,7 +119,11 @@
               }}
             </span>
             <span class="text-gray-600 font-semibold" id="text-breakdown-adherence">
-              {{ adherencePercentage }}% de Adherencia
+              {{
+                isAcknowledgementsFilteredEmpty()
+                  ? '0% de Adherencia'
+                  : adherencePercentage + '% de Adherencia'
+              }}
             </span>
           </div>
         </div>
@@ -93,11 +140,19 @@
 
         @if (pendingDetails.length === 0) {
           <div class="empty-state py-4" id="traceability-empty-state">
-            <i class="pi pi-check-circle text-2xl text-emerald-600 mb-1"></i>
-            <h4 class="text-sm font-semibold text-gray-800 m-0">¡Todo al día!</h4>
-            <p class="text-xs text-gray-500 m-0 mt-1">
-              No hay usuarios con lecturas pendientes en los documentos aprobados.
-            </p>
+            @if (isAcknowledgementsFilteredEmpty()) {
+              <i class="pi pi-calendar-times text-2xl text-slate-400 mb-1" aria-hidden="true"></i>
+              <h4 class="text-sm font-semibold text-gray-800 m-0">Sin registros en el período</h4>
+              <p class="text-xs text-gray-500 m-0 mt-1">
+                No hay registros de lectura en el período seleccionado.
+              </p>
+            } @else {
+              <i class="pi pi-check-circle text-2xl text-emerald-600 mb-1" aria-hidden="true"></i>
+              <h4 class="text-sm font-semibold text-gray-800 m-0">¡Todo al día!</h4>
+              <p class="text-xs text-gray-500 m-0 mt-1">
+                ¡Todas las lecturas requeridas están al día!
+              </p>
+            }
           </div>
         } @else {
           <p-table [value]="pendingDetails" class="traceability-table" id="traceability-table">
@@ -147,81 +202,94 @@
   }
 
   <!-- Section: Documentos Pendientes de Lectura -->
-  <div class="dashboard-card">
-    <div class="flex items-center justify-between mb-4">
-      <div>
-        <h2 class="text-xl font-bold text-gray-800 m-0">Documentos Pendientes de Lectura</h2>
-        <p class="text-sm text-gray-500 mt-1 m-0">
-          Documentos aprobados en tus procesos asignados que requieren confirmación de lectura.
-        </p>
+  @if (isReader) {
+    <div class="dashboard-card">
+      <div class="flex flex-wrap items-center justify-between gap-2 mb-4">
+        <div>
+          <h2 class="text-xl font-bold text-gray-800 m-0">Documentos Pendientes de Lectura</h2>
+          <p class="text-sm text-gray-500 mt-1 m-0">
+            Documentos aprobados en tus procesos asignados que requieren confirmación de lectura.
+          </p>
+        </div>
+
+        @if (!isLoading() && pendingDocuments.length > 0) {
+          <span class="pending-count-badge">
+            {{ pendingDocuments.length }} pendiente{{ pendingDocuments.length > 1 ? 's' : '' }}
+          </span>
+        }
       </div>
 
-      @if (!isLoading() && pendingDocuments.length > 0) {
-        <span class="pending-count-badge">
-          {{ pendingDocuments.length }} pendiente{{ pendingDocuments.length > 1 ? 's' : '' }}
-        </span>
+      <!-- Loading State -->
+      @if (isLoading()) {
+        <div class="flex flex-col items-center justify-center p-12 text-gray-400">
+          <i class="pi pi-spin pi-spinner text-3xl text-[#800020] mb-2"></i>
+          <p class="text-sm text-gray-500 m-0">Cargando documentos pendientes...</p>
+        </div>
+      } @else if (pendingDocuments.length === 0) {
+        <!-- Empty State -->
+        <div class="empty-state">
+          <i class="pi pi-check-circle empty-state-icon"></i>
+          <h3 class="empty-state-title">¡Al día! No tienes documentos pendientes de lectura.</h3>
+          <p class="empty-state-text">
+            Has completado la lectura de todos los documentos asignados a tus procesos.
+          </p>
+        </div>
+      } @else {
+        <!-- Documents Table -->
+        <p-table [value]="pendingDocuments" class="pending-docs-table">
+          <ng-template #header>
+            <tr>
+              <th style="width: 20%">Código</th>
+              <th style="width: 45%">Título</th>
+              <th style="width: 15%">Versión</th>
+              <th style="width: 20%" class="text-center">Acción</th>
+            </tr>
+          </ng-template>
+          <ng-template #body let-doc>
+            <tr [id]="'pending-doc-' + doc.id">
+              <!-- Code -->
+              <td class="font-medium text-gray-700">
+                <span class="doc-code">{{ doc.code || 'S/C' }}</span>
+              </td>
+
+              <!-- Title -->
+              <td class="font-semibold text-gray-900 doc-title-cell">{{ doc.title }}</td>
+
+              <td>
+                <span class="doc-version">{{ formatVersion(doc.version) }}</span>
+              </td>
+
+              <!-- Action button -->
+              <td class="col-actions text-center">
+                <button
+                  [id]="'btn-view-' + doc.id"
+                  type="button"
+                  pButton
+                  class="p-button-info p-button-text p-button-rounded p-button-sm"
+                  pTooltip="Ver documento"
+                  (click)="openReader(doc, true)"
+                  [disabled]="!doc.file_url || isLoadingPdf"
+                >
+                  <i [class]="loadingPdfId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-eye'"></i>
+                </button>
+              </td>
+            </tr>
+          </ng-template>
+        </p-table>
       }
     </div>
-
-    <!-- Loading State -->
-    @if (isLoading()) {
-      <div class="flex flex-col items-center justify-center p-12 text-gray-400">
-        <i class="pi pi-spin pi-spinner text-3xl text-[#800020] mb-2"></i>
-        <p class="text-sm text-gray-500 m-0">Cargando documentos pendientes...</p>
-      </div>
-    } @else if (pendingDocuments.length === 0) {
-      <!-- Empty State -->
+  } @else if (!isAdmin) {
+    <div class="dashboard-card" id="non-reader-pending-info">
       <div class="empty-state">
-        <i class="pi pi-check-circle empty-state-icon"></i>
-        <h3 class="empty-state-title">¡Al día! No tienes documentos pendientes de lectura.</h3>
+        <i class="pi pi-info-circle empty-state-icon"></i>
+        <h3 class="empty-state-title">No tienes lecturas obligatorias asignadas.</h3>
         <p class="empty-state-text">
-          Has completado la lectura de todos los documentos asignados a tus procesos.
+          Las confirmaciones de lectura obligatoria aplican únicamente a usuarios activos con rol
+          Lector asignados al proceso del documento.
         </p>
       </div>
-    } @else {
-      <!-- Documents Table -->
-      <p-table [value]="pendingDocuments" class="pending-docs-table">
-        <ng-template #header>
-          <tr>
-            <th style="width: 20%">Código</th>
-            <th style="width: 45%">Título</th>
-            <th style="width: 15%">Versión</th>
-            <th style="width: 20%" class="text-center">Acción</th>
-          </tr>
-        </ng-template>
-        <ng-template #body let-doc>
-          <tr [id]="'pending-doc-' + doc.id">
-            <!-- Code -->
-            <td class="font-medium text-gray-700">
-              <span class="doc-code">{{ doc.code || 'S/C' }}</span>
-            </td>
-
-            <!-- Title -->
-            <td class="font-semibold text-gray-900 doc-title-cell">{{ doc.title }}</td>
-
-            <td>
-              <span class="doc-version">{{ formatVersion(doc.version) }}</span>
-            </td>
-
-            <!-- Action button -->
-            <td class="col-actions text-center">
-              <button
-                [id]="'btn-view-' + doc.id"
-                type="button"
-                pButton
-                class="p-button-info p-button-text p-button-rounded p-button-sm"
-                pTooltip="Ver documento"
-                (click)="openReader(doc, true)"
-                [disabled]="!doc.file_url || isLoadingPdf"
-              >
-                <i [class]="loadingPdfId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-eye'"></i>
-              </button>
-            </td>
-          </tr>
-        </ng-template>
-      </p-table>
-    }
-  </div>
+    </div>
+  }
 </section>
 
 <!-- PDF Viewer Modal Component -->

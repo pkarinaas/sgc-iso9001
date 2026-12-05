@@ -9,6 +9,7 @@ import {
   signal,
   ViewChild,
 } from '@angular/core';
+import { RouterLink } from '@angular/router';
 import {
   FormsModule,
   ReactiveFormsModule,
@@ -47,16 +48,36 @@ import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { AuthService } from '../../../core/services/auth.service';
 import { DocumentService } from '../../../core/services/document.service';
+import { ProcessService } from '../../../core/services/process.service';
+import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
 import type {
   Document,
   DocumentStatus,
   DriveSyncSnapshot,
 } from '../../../core/models/document.model';
-import { PROCESS_AREAS } from '../../../core/constants/process-area.constant';
+import type { Process } from '../../../core/models/process.model';
 
 interface DateRangeFilter {
   start: Date | null;
   end: Date | null;
+}
+
+export interface DocumentDateSource {
+  status?: DocumentStatus | string | null;
+  approved_at?: string | Date | null;
+  approvedAt?: string | Date | null;
+  updated_at?: string | Date | null;
+  updatedAt?: string | Date | null;
+}
+
+export interface FileSelectionEvent {
+  files?: File[] | FileList;
+  currentFiles?: File[];
+}
+
+export interface ProcessFilterOption {
+  name: string;
+  code: string | null;
 }
 
 /**
@@ -65,6 +86,7 @@ interface DateRangeFilter {
  *
  * Filter capabilities:
  *  - Global text search on `title` and `code`.
+ *  - Process dropdown filter.
  *  - Status dropdown filter.
  *  - Start and end date filters on `updated_at`.
  */
@@ -73,6 +95,7 @@ interface DateRangeFilter {
   templateUrl: './document-list.html',
   styleUrl: './document-list.css',
   imports: [
+    RouterLink,
     FormsModule,
     ReactiveFormsModule,
     TableModule,
@@ -92,22 +115,43 @@ interface DateRangeFilter {
     Tooltip,
     SharedModule,
     NgxExtendedPdfViewerModule,
+    DocumentHistoryDrawerComponent,
   ],
   providers: [MessageService, ConfirmationService],
 })
 export class DocumentListComponent implements OnInit {
   readonly authService = inject(AuthService);
   readonly documentService = inject(DocumentService);
+  readonly processService = inject(ProcessService);
 
-  private readonly _currentUserRole = signal<string | null>(null);
+  private readonly _currentUserRoles = signal<string[] | null>(null);
 
-  /** Current role of the authenticated user (e.g. 'ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'VIEWER'). */
+  /** All active role names assigned to the authenticated user. */
+  get currentUserRoles(): string[] {
+    const local = this._currentUserRoles();
+    if (local !== null) {
+      return local;
+    }
+    if (typeof this.authService.userRoles === 'function') {
+      return this.authService.userRoles();
+    }
+    return [];
+  }
+
+  set currentUserRoles(value: string[]) {
+    this._currentUserRoles.set(
+      value.map((role) => role.trim().toUpperCase()).filter((role) => role.length > 0),
+    );
+  }
+
+  /** Highest-priority role of the authenticated user (backward compatibility). */
   get currentUserRole(): string | null {
-    return this._currentUserRole();
+    return this.currentUserRoles[0] ?? null;
   }
 
   set currentUserRole(value: string | null) {
-    this._currentUserRole.set(value);
+    const normalized = value?.trim().toUpperCase();
+    this._currentUserRoles.set(normalized ? [normalized] : []);
   }
   private readonly filterService = inject(FilterService);
   private readonly messageService = inject(MessageService);
@@ -147,6 +191,9 @@ export class DocumentListComponent implements OnInit {
 
   /** Reference to the status filter p-select component. */
   @ViewChild('statusSelect') statusSelect?: Select;
+
+  /** Reference to the process filter p-select component. */
+  @ViewChild('processSelect') processSelect?: Select;
 
   // Dialog state
 
@@ -227,8 +274,12 @@ export class DocumentListComponent implements OnInit {
         { label: 'Aprobado', value: 'APPROVED' },
         { label: 'Borrador', value: 'DRAFT' },
       ],
-      APPROVED: [{ label: 'Obsoleto', value: 'OBSOLETE' }],
+      APPROVED: [
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ],
       OBSOLETE: [],
+      DISCONTINUED: [],
     };
 
   // Form constants
@@ -236,8 +287,17 @@ export class DocumentListComponent implements OnInit {
   /** Maximum allowed PDF file size in bytes (5 MB). */
   static readonly MAX_FILE_SIZE_BYTES = 5_242_880;
 
-  /** Available process/area options for document categorization. */
-  readonly processAreaOptions = PROCESS_AREAS;
+  /** Process code of the document currently opened in the edit modal. */
+  private readonly editingDocumentProcess = signal<string | null>(null);
+
+  /** Active processes available when uploading a new document. */
+  readonly uploadProcessOptions = computed<Process[]>(() => this.processService.activeProcesses());
+
+  /** Process options available when editing an existing document (preserving inactive assignments). */
+  readonly editProcessOptions = computed<Process[]>(() => {
+    const currentCode = this.editingDocumentProcess();
+    return this.processService.getSelectableProcesses(currentCode ? [currentCode] : []);
+  });
 
   // Reactive form for uploading new document
 
@@ -284,19 +344,61 @@ export class DocumentListComponent implements OnInit {
     this._selectedStatus.set(value);
   }
 
+  private readonly _selectedProcess = signal<string | null>(null);
+
+  /** Currently selected process filter code (null = all processes). */
+  get selectedProcess(): string | null {
+    return this._selectedProcess();
+  }
+
+  set selectedProcess(value: string | null) {
+    this._selectedProcess.set(value);
+  }
+
+  /** Dynamic process options for the Master List toolbar filter. */
+  readonly processFilterOptions = computed<ProcessFilterOption[]>(() => {
+    this.processService.processes();
+    const uniqueDocumentCodes = Array.from(
+      new Set(
+        this.documentService
+          .documents()
+          .map((doc) => doc.process_area?.trim() ?? '')
+          .filter((code) => code.length > 0),
+      ),
+    );
+    const selectableProcesses = this.processService.getSelectableProcesses(uniqueDocumentCodes);
+    return [
+      { name: 'Todos los procesos', code: null },
+      ...selectableProcesses.map((process) => ({
+        name: process.name,
+        code: process.code,
+      })),
+    ];
+  });
+
   private readonly _displayedDocuments = computed(() => {
     const all = this.documentService.documents();
     const status = this._selectedStatus();
-    if (status === 'OBSOLETE') {
-      return all;
-    }
-    return all.filter((doc) => doc.status !== 'OBSOLETE');
+    const selectedProcess = this._selectedProcess()?.trim().toLowerCase() ?? null;
+
+    return all.filter((doc) => {
+      if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+        return false;
+      }
+      if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
+        return false;
+      }
+      if (selectedProcess) {
+        return (doc.process_area ?? '').trim().toLowerCase() === selectedProcess;
+      }
+      return true;
+    });
   });
 
   /**
    * Computed list of documents to display in the table.
-   * By default ('Todos los estados' or null), documents with status 'OBSOLETE' are hidden.
-   * Obsolete documents are only displayed if the user explicitly selects 'OBSOLETE' from the status dropdown filter.
+   * By default ('Todos los estados' or null), documents with status 'OBSOLETE' or 'DISCONTINUED' are hidden.
+   * They are displayed only when explicitly selected in the status dropdown filter.
    */
   get displayedDocuments(): Document[] {
     return this._displayedDocuments();
@@ -309,6 +411,7 @@ export class DocumentListComponent implements OnInit {
     { label: 'Revisado', value: 'REVIEWED' },
     { label: 'Aprobado', value: 'APPROVED' },
     { label: 'Obsoleto', value: 'OBSOLETE' },
+    { label: 'Dado de baja', value: 'DISCONTINUED' },
   ];
 
   /** Date range filter values. */
@@ -351,13 +454,30 @@ export class DocumentListComponent implements OnInit {
         return true;
       },
     );
+    this.filterService.register(
+      'processEquals',
+      (value: string | null | undefined, filter: string | null | undefined): boolean => {
+        const normalizedFilter = filter?.trim().toLowerCase();
+        if (!normalizedFilter) return true;
+        if (!value) return false;
+        return value.trim().toLowerCase() === normalizedFilter;
+      },
+    );
     this.primeNG.setTranslation({
       noFileChosenMessage: 'Ningún archivo seleccionado',
       fileChosenMessage: '{0} archivos seleccionados',
       fileSizeTypes: ['B', 'KB', 'MB', 'GB', 'TB', 'PB', 'EB', 'ZB', 'YB'],
     });
-    this.currentUserRole = await this.authService.getUserRole();
-    await this.documentService.loadDocuments();
+    if (typeof this.authService.getUserRoles === 'function') {
+      this.currentUserRoles = await this.authService.getUserRoles();
+    } else {
+      const legacyRole = await this.authService.getUserRole();
+      this.currentUserRoles = legacyRole ? [legacyRole] : [];
+    }
+    await Promise.all([
+      this.documentService.loadDocuments(),
+      this.processService.getProcesses(true).catch(() => []),
+    ]);
     this.resumePendingDriveSyncPolling();
   }
 
@@ -375,6 +495,17 @@ export class DocumentListComponent implements OnInit {
     this.selectedStatus = event.value;
     dt.filter(event.value, 'status', 'equals');
     (statusSelect ?? this.statusSelect)?.hide();
+  }
+
+  /** Handles changes to the process filter dropdown and ensures the dropdown closes. */
+  onProcessChange(
+    event: { value: string | null },
+    dt?: Table,
+    processSelect?: Select,
+  ): void {
+    this.selectedProcess = event.value;
+    (dt ?? this.documentsTable)?.filter(event.value, 'process_area', 'processEquals');
+    (processSelect ?? this.processSelect)?.hide();
   }
 
   /** Handles changes to the date range filters. */
@@ -396,6 +527,7 @@ export class DocumentListComponent implements OnInit {
       REVIEWED: 'Revisado',
       APPROVED: 'Aprobado',
       OBSOLETE: 'Obsoleto',
+      DISCONTINUED: 'Dado de baja',
     };
     return labels[status] ?? status;
   }
@@ -423,9 +555,7 @@ export class DocumentListComponent implements OnInit {
    * @returns Formatted label.
    */
   getProcessAreaLabel(area: string | null | undefined): string {
-    if (!area) return 'N/A';
-    const found = this.processAreaOptions.find((p) => p.value === area);
-    return found ? found.label : area;
+    return this.processService.getProcessLabel(area, 'N/A');
   }
 
   /**
@@ -437,7 +567,7 @@ export class DocumentListComponent implements OnInit {
    * @param doc - The document object.
    * @returns Formatted date string in 'MM/YYYY' format or '-' if date is unavailable.
    */
-  getFormattedDocumentDate(doc: any): string {
+  getFormattedDocumentDate(doc: DocumentDateSource | null | undefined): string {
     if (!doc) return '-';
     const rawDate =
       doc.status === 'APPROVED'
@@ -468,6 +598,7 @@ export class DocumentListComponent implements OnInit {
   exportPdf(): void {
     const docs = this.getDocumentsToExport();
     const doc = new jsPDF();
+    const activeProcess = this.selectedProcess?.trim() || null;
 
     // Header title and metadata
     doc.setFontSize(16);
@@ -478,8 +609,11 @@ export class DocumentListComponent implements OnInit {
     doc.setTextColor(100, 116, 139);
     doc.text(`Fecha de exportación: ${new Date().toLocaleDateString('es-ES')}`, 14, 25);
     doc.text(`Total de documentos: ${docs.length}`, 14, 30);
+    if (activeProcess) {
+      doc.text(`Proceso: ${this.getProcessAreaLabel(activeProcess)}`, 14, 35);
+    }
 
-    const head = [['Código', 'Título', 'Área / Proceso', 'Versión', 'Estado', 'Fecha']];
+    const head = [['Código', 'Título', 'Proceso', 'Versión', 'Estado', 'Fecha']];
     const body = docs.map((d) => [
       d.code || 'S/C',
       d.title || '',
@@ -492,7 +626,7 @@ export class DocumentListComponent implements OnInit {
     autoTable(doc, {
       head,
       body,
-      startY: 35,
+      startY: activeProcess ? 40 : 35,
       styles: {
         fontSize: 8,
         cellPadding: 3,
@@ -519,7 +653,7 @@ export class DocumentListComponent implements OnInit {
     const data = docs.map((d) => ({
       'Código': d.code || 'S/C',
       'Título': d.title || '',
-      'Área / Proceso': this.getProcessAreaLabel(d.process_area),
+      'Proceso': this.getProcessAreaLabel(d.process_area),
       'Versión': this.formatVersion(d.version),
       'Estado': this.getStatusLabel(d.status),
       'Fecha': this.getFormattedDocumentDate(d),
@@ -529,7 +663,7 @@ export class DocumentListComponent implements OnInit {
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Listado Maestro');
 
-    const excelBuffer: any = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
+    const excelBuffer: ArrayBuffer = XLSX.write(workbook, { bookType: 'xlsx', type: 'array' });
     const blob = new Blob([excelBuffer], {
       type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;charset=UTF-8',
     });
@@ -719,9 +853,11 @@ export class DocumentListComponent implements OnInit {
    *
    * @param event - The selection event emitted by p-fileupload.
    */
-  onFileSelect(event: any): void {
+  onFileSelect(event: FileSelectionEvent | File | null | undefined): void {
     const file =
-      event?.files?.[0] ?? event?.currentFiles?.[0] ?? (event instanceof File ? event : null);
+      event instanceof File
+        ? event
+        : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
 
     if (file) {
       this.documentForm.patchValue({ file });
@@ -786,7 +922,11 @@ export class DocumentListComponent implements OnInit {
    * @param doc - The document to edit.
    */
   openEditDocumentModal(doc: Document): void {
+    if (doc.status === 'DISCONTINUED') {
+      return;
+    }
     this.editingDocument = doc;
+    this.editingDocumentProcess.set(doc.process_area ?? null);
     this.editDocumentForm.reset();
     this.editDocumentForm.patchValue({
       title: doc.title,
@@ -802,6 +942,7 @@ export class DocumentListComponent implements OnInit {
   closeEditDocumentModal(): void {
     this.isEditModalVisible = false;
     this.editingDocument = null;
+    this.editingDocumentProcess.set(null);
     this.editDocumentForm.reset();
   }
 
@@ -856,7 +997,7 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Opens the change status dialog modal for a selected document,
-   * filtering available states based on current document status.
+   * filtering available states strictly by current document status and active user roles.
    *
    * @param doc - The document whose status is to be modified.
    */
@@ -864,7 +1005,7 @@ export class DocumentListComponent implements OnInit {
     // Ensure PDF viewer modal is not concurrently visible
     this.isPdfViewerVisible = false;
     this.documentToChange = doc;
-    this.availableStates = this.allowedTransitions[doc.status] ?? [];
+    this.availableStates = this.getAvailableTransitions(doc);
     this.selectedNewStatus = this.availableStates.length > 0 ? this.availableStates[0].value : null;
     this.isStatusModalVisible = true;
     this.cdr.markForCheck();
@@ -882,7 +1023,7 @@ export class DocumentListComponent implements OnInit {
 
   /**
    * Saves the newly selected status via DocumentService.
-   * Shows a success toast, refreshes the document repository, and closes the modal.
+   * Discontinuation ('DISCONTINUED') requires explicit irreversible confirmation first.
    */
   async saveStatus(): Promise<void> {
     if (!this.documentToChange || !this.selectedNewStatus || this.isUpdatingStatus) {
@@ -892,16 +1033,64 @@ export class DocumentListComponent implements OnInit {
     const targetDocumentId = this.documentToChange.id;
     const targetStatus = this.selectedNewStatus;
 
+    if (targetStatus === 'DISCONTINUED') {
+      if (!this.canDiscontinue(this.documentToChange)) {
+        return;
+      }
+
+      this.confirmationService.confirm({
+        header: 'Confirmar Baja de Documento',
+        message:
+          '¿Está seguro de dar de baja este documento? Esta acción es irreversible y el documento dejará de estar vigente.',
+        icon: 'pi pi-exclamation-triangle',
+        acceptLabel: 'Sí, dar de baja',
+        rejectLabel: 'Cancelar',
+        rejectButtonProps: {
+          severity: 'secondary',
+          text: true,
+        },
+        acceptButtonProps: {
+          severity: 'danger',
+        },
+        rejectButtonStyleClass: 'btn-confirm-cancel',
+        acceptButtonStyleClass: 'btn-confirm-accept',
+        accept: async () => {
+          await this.executeStatusUpdate(targetDocumentId, targetStatus);
+        },
+      });
+      return;
+    }
+
+    await this.executeStatusUpdate(targetDocumentId, targetStatus);
+  }
+
+  /**
+   * Executes the status update in Supabase, shows feedback toast, closes the modal,
+   * reloads the repository, and kicks off Drive sync polling when approving.
+   */
+  private async executeStatusUpdate(
+    targetDocumentId: number | string,
+    targetStatus: DocumentStatus,
+  ): Promise<void> {
     this.isUpdatingStatus = true;
     try {
       await this.documentService.updateDocumentStatus(targetDocumentId, targetStatus);
 
-      this.messageService.add({
-        severity: 'success',
-        summary: 'Éxito',
-        detail: 'Estado actualizado',
-        life: 4000,
-      });
+      this.messageService.add(
+        targetStatus === 'DISCONTINUED'
+          ? {
+              severity: 'success',
+              summary: 'Documento dado de baja',
+              detail: 'El documento fue dado de baja correctamente.',
+              life: 4000,
+            }
+          : {
+              severity: 'success',
+              summary: 'Éxito',
+              detail: 'Estado actualizado',
+              life: 4000,
+            },
+      );
 
       this.closeStatusModal();
       await this.documentService.loadDocuments();
@@ -951,89 +1140,162 @@ export class DocumentListComponent implements OnInit {
 
   // Role-based action helpers
 
-  /**
-   * Indicates whether the currently authenticated user has the 'ADMIN' role.
-   */
-  get isAdmin(): boolean {
-    return this.currentUserRole === 'ADMIN';
+  private resolveRoles(role?: string | readonly string[]): string[] {
+    if (Array.isArray(role)) {
+      return role.map((item) => item.trim().toUpperCase()).filter((item) => item.length > 0);
+    }
+    if (typeof role === 'string') {
+      const normalized = role.trim().toUpperCase();
+      if (normalized) {
+        return [normalized];
+      }
+    }
+    return this.currentUserRoles;
+  }
+
+  private hasAnyActiveRole(
+    allowedRoles: readonly string[],
+    role?: string | readonly string[],
+  ): boolean {
+    const roles = this.resolveRoles(role);
+    return allowedRoles.some((allowed) => roles.includes(allowed));
   }
 
   /**
-   * Determines whether management actions should be visible for the given role.
-   * Returns false if the role is 'VIEWER'.
-   *
-   * @param role - Optional role to check (defaults to current user's role).
-   * @returns `false` if role is 'VIEWER', otherwise `true`.
+   * Indicates whether the currently authenticated user holds the 'ADMIN' role.
    */
-  canViewActions(role: string = this.currentUserRole ?? ''): boolean {
-    const activeRole = role || (this.currentUserRole ?? '');
-    return activeRole !== 'VIEWER';
+  get isAdmin(): boolean {
+    return this.hasAnyActiveRole(['ADMIN']);
+  }
+
+  /**
+   * Determines whether management actions should be visible for the given role(s).
+   * Returns true if at least one active role is ADMIN, EDITOR, REVIEWER, or APPROVER.
+   */
+  canViewActions(role?: string | readonly string[]): boolean {
+    return this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], role);
+  }
+
+  /** Controls visibility of the per-document ISO 9001 traceability drawer. */
+  isHistoryDrawerVisible = false;
+
+  /** Document currently displayed inside the traceability drawer. */
+  selectedHistoryDocument: Document | null = null;
+
+  /**
+   * Determines whether the active role(s) can view document traceability history.
+   * Matches RLS `audit_logs_select_policy` ('ADMIN' and 'APPROVER').
+   */
+  canViewAuditHistory(role?: string | readonly string[]): boolean {
+    return this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
+  }
+
+  /** Opens the traceability history drawer for the selected document. */
+  openHistoryDrawer(doc: Document): void {
+    this.selectedHistoryDocument = doc;
+    this.isHistoryDrawerVisible = true;
+    this.cdr.markForCheck();
+  }
+
+  /** Syncs drawer visibility state and clears the active document when closed. */
+  onHistoryDrawerVisibleChange(visible: boolean): void {
+    this.isHistoryDrawerVisible = visible;
+    if (!visible) {
+      this.selectedHistoryDocument = null;
+    }
+    this.cdr.markForCheck();
+  }
+
+  /**
+   * Determines whether the given document can be edited by an active ADMIN.
+   * Discontinued documents are terminal and cannot be modified.
+   */
+  canEdit(doc: Document, role?: string | readonly string[]): boolean {
+    if (doc.status === 'DISCONTINUED') {
+      return false;
+    }
+    return this.hasAnyActiveRole(['ADMIN'], role);
   }
 
   /**
    * Determines whether the given document can be deleted.
    * Business rule: only 'DRAFT' and 'REVIEWED' documents can be deleted,
-   * and users with 'VIEWER' role cannot delete any document.
-   *
-   * @param doc - The document to evaluate.
-   * @param role - Optional role to evaluate against (defaults to current user's role).
-   * @returns `true` if the document is in 'DRAFT' or 'REVIEWED' state and role is not 'VIEWER', otherwise `false`.
+   * and at least one role other than 'READER' must be present.
    */
-  canDelete(doc: Document, role: string = this.currentUserRole ?? ''): boolean {
-    const activeRole = role || (this.currentUserRole ?? '');
-    if (activeRole === 'VIEWER') {
+  canDelete(doc: Document, role?: string | readonly string[]): boolean {
+    if (doc.status !== 'DRAFT' && doc.status !== 'REVIEWED') {
       return false;
     }
-    return doc.status === 'DRAFT' || doc.status === 'REVIEWED';
+    return this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], role);
   }
 
   /**
-   * Determines whether the user has permissions to transition a document's status.
-   *
-   * Role-based permissions matching Supabase RLS:
-   *  - 'ADMIN': Can transition 'DRAFT', 'REVIEWED', 'APPROVED'.
-   *  - 'EDITOR': Can only transition 'DRAFT'.
-   *  - 'REVIEWER': Can transition 'DRAFT' or 'REVIEWED'.
-   *  - 'APPROVER': Can transition 'REVIEWED' or 'APPROVED'.
-   *  - 'VIEWER': Cannot transition any document.
-   *  - 'OBSOLETE' documents cannot transition in any role.
-   *
-   * @param doc - The document to evaluate.
-   * @param role - Optional role to evaluate against (defaults to current user's role).
-   * @returns `true` if the status change action is allowed for the user's role, `false` otherwise.
+   * Resolves the allowed target status options for a document based on its current status
+   * and the union of active user roles, matching Supabase RLS and DB transition rules:
+   *  - 'ADMIN': All allowed transitions for 'DRAFT', 'REVIEWED', and 'APPROVED'.
+   *  - 'EDITOR': Cannot change document lifecycle status (DRAFT metadata edits only).
+   *  - 'REVIEWER': Can transition 'DRAFT' -> 'REVIEWED' and 'REVIEWED' -> 'DRAFT'.
+   *  - 'APPROVER': Can transition 'REVIEWED' -> 'APPROVED' / 'DRAFT', and 'APPROVED' -> 'OBSOLETE' / 'DISCONTINUED'.
+   *  - 'READER': Cannot transition any document.
+   *  - 'OBSOLETE' and 'DISCONTINUED' are terminal states with no transitions.
    */
-  canChangeStatus(doc: Document, role: string = this.currentUserRole ?? ''): boolean {
-    const activeRole = role || (this.currentUserRole ?? '');
-    if (!activeRole || activeRole === 'VIEWER' || doc.status === 'OBSOLETE') {
-      return false;
+  getAvailableTransitions(
+    doc: Document,
+    role?: string | readonly string[],
+  ): { label: string; value: DocumentStatus }[] {
+    const roles = this.resolveRoles(role);
+    if (roles.length === 0 || doc.status === 'OBSOLETE' || doc.status === 'DISCONTINUED') {
+      return [];
     }
 
-    switch (activeRole) {
-      case 'ADMIN':
-        return true;
-      case 'EDITOR':
-        return doc.status === 'DRAFT';
-      case 'REVIEWER':
-        return doc.status === 'DRAFT' || doc.status === 'REVIEWED';
-      case 'APPROVER':
-        return doc.status === 'REVIEWED' || doc.status === 'APPROVED';
-      default:
-        return false;
+    const baseTransitions = this.allowedTransitions[doc.status] ?? [];
+    if (roles.includes('ADMIN')) {
+      return [...baseTransitions];
     }
+
+    const allowedTargets = new Set<DocumentStatus>();
+    if (doc.status === 'DRAFT' && roles.includes('REVIEWER')) {
+      allowedTargets.add('REVIEWED');
+    } else if (doc.status === 'REVIEWED') {
+      if (roles.includes('REVIEWER')) {
+        allowedTargets.add('DRAFT');
+      }
+      if (roles.includes('APPROVER')) {
+        allowedTargets.add('APPROVED');
+        allowedTargets.add('DRAFT');
+      }
+    } else if (doc.status === 'APPROVED' && roles.includes('APPROVER')) {
+      allowedTargets.add('OBSOLETE');
+      allowedTargets.add('DISCONTINUED');
+    }
+
+    return baseTransitions.filter((option) => allowedTargets.has(option.value));
+  }
+
+  /**
+   * Determines whether the user has permissions to transition a document's status,
+   * evaluating the union of all assigned roles against Supabase RLS.
+   */
+  canChangeStatus(doc: Document, role?: string | readonly string[]): boolean {
+    return this.getAvailableTransitions(doc, role).length > 0;
+  }
+
+  /**
+   * Determines whether the active user can manually discontinue an 'APPROVED' document.
+   * Restricted exclusively to active ADMIN and APPROVER roles.
+   */
+  canDiscontinue(doc: Document, role?: string | readonly string[]): boolean {
+    return doc.status === 'APPROVED' && this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
   }
 
   // Google Drive backup status & retry helpers
 
   /**
-   * Determines whether the given role can trigger a manual Google Drive sync retry
+   * Determines whether the active role(s) can trigger a manual Google Drive sync retry
    * on approved documents (matching Supabase RLS `documents_update_policy`).
-   *
-   * @param role - Optional role to evaluate (defaults to current user's role).
-   * @returns `true` for 'ADMIN' and 'APPROVER', `false` otherwise.
    */
-  canRetryDriveSync(role: string = this.currentUserRole ?? ''): boolean {
-    const activeRole = role || (this.currentUserRole ?? '');
-    return activeRole === 'ADMIN' || activeRole === 'APPROVER';
+  canRetryDriveSync(role?: string | readonly string[]): boolean {
+    return this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
   }
 
   /**

@@ -3,6 +3,7 @@ import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { DashboardService } from './dashboard.service';
 import { DocumentService } from './document.service';
 import type { DashboardMetrics } from '../models/dashboard.model';
+import type { Document } from '../models/document.model';
 
 describe('DashboardService', () => {
   let service: DashboardService;
@@ -75,11 +76,14 @@ describe('DashboardService', () => {
       const rpcSpy = vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
         data: mockMetrics,
         error: null,
-      } as any);
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
 
       const result = await service.getDashboardMetrics();
 
-      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics');
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: null,
+      });
       expect(result).toEqual(mockMetrics);
       expect(result.documentsByStatus).toBeDefined();
       expect(result.totalCompleted).toBe(42);
@@ -89,11 +93,73 @@ describe('DashboardService', () => {
       expect(result.pendingDetails[0].pendingUsers).toEqual(['Ana Pérez', 'Carlos Gómez']);
     });
 
+    it('should normalize startDate to 00:00:00.000 and endDate to 23:59:59.999 local day bounds in ISO format', async () => {
+      const rpcSpy = vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
+        data: mockMetrics,
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      const start = new Date(2026, 9, 1, 15, 22, 10, 500);
+      const end = new Date(2026, 9, 31, 8, 5, 0, 0);
+
+      await service.getDashboardMetrics({ startDate: start, endDate: end });
+
+      const expectedStart = new Date(2026, 9, 1, 0, 0, 0, 0).toISOString();
+      const expectedEnd = new Date(2026, 9, 31, 23, 59, 59, 999).toISOString();
+
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: expectedStart,
+        p_end_date: expectedEnd,
+      });
+    });
+
+    it('should handle partial date bounds (startDate only or endDate only)', async () => {
+      const rpcSpy = vi
+        .spyOn(service.supabase, 'rpc')
+        .mockResolvedValue({
+          data: mockMetrics,
+          error: null,
+        } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      const start = new Date(2026, 8, 15, 11, 30);
+      await service.getDashboardMetrics({ startDate: start, endDate: null });
+
+      expect(rpcSpy).toHaveBeenNthCalledWith(1, 'get_dashboard_metrics', {
+        p_start_date: new Date(2026, 8, 15, 0, 0, 0, 0).toISOString(),
+        p_end_date: null,
+      });
+
+      const end = new Date(2026, 8, 30, 10, 0);
+      await service.getDashboardMetrics({ startDate: null, endDate: end });
+
+      expect(rpcSpy).toHaveBeenNthCalledWith(2, 'get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: new Date(2026, 8, 30, 23, 59, 59, 999).toISOString(),
+      });
+    });
+
+    it('should fallback safely to null bounds when provided invalid Date instances', async () => {
+      const rpcSpy = vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
+        data: mockMetrics,
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
+
+      await service.getDashboardMetrics({
+        startDate: new Date('invalid'),
+        endDate: new Date('invalid'),
+      });
+
+      expect(rpcSpy).toHaveBeenCalledWith('get_dashboard_metrics', {
+        p_start_date: null,
+        p_end_date: null,
+      });
+    });
+
     it('should throw an error when supabase.rpc returns an error object', async () => {
       vi.spyOn(service.supabase, 'rpc').mockResolvedValueOnce({
         data: null,
         error: { message: 'function get_dashboard_metrics() does not exist' },
-      } as any);
+      } as unknown as Awaited<ReturnType<typeof service.supabase.rpc>>);
 
       await expect(service.getDashboardMetrics()).rejects.toThrow(
         'Error al obtener métricas del dashboard: function get_dashboard_metrics() does not exist',
@@ -103,7 +169,7 @@ describe('DashboardService', () => {
 
   describe('Delegated document methods', () => {
     it('should delegate getPendingDocuments to DocumentService', async () => {
-      const pendingDocs = [{ id: 'doc-1', title: 'Test Document' }] as any;
+      const pendingDocs = [{ id: 'doc-1', title: 'Test Document' }] as unknown as Document[];
       mockDocumentService.getPendingDocuments.mockResolvedValueOnce(pendingDocs);
 
       const result = await service.getPendingDocuments('usr-1', ['quality', 'operations']);

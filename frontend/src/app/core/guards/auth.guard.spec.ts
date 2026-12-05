@@ -5,22 +5,37 @@ import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { authGuard } from './auth.guard';
 import { AuthService } from '../services/auth.service';
+import type { User } from '../models/user.model';
 
 // Helpers
 
+function buildUserProfile(isActive: boolean): User {
+  return {
+    id: 'user-uuid-123',
+    email: 'user@empresa.com',
+    full_name: 'Test User',
+    role_id: 1,
+    is_active: isActive,
+    created_at: '',
+    roleNames: ['ADMIN'],
+  };
+}
+
 /**
- * Creates a minimal mock of AuthService with controllable `isAuthenticated`
- * and `initialized` signals, plus a no-op `waitForInitialization()`.
- *
- * `initialized` is set to `true` by default so the guard never waits in tests,
- * keeping them synchronous-friendly (the mock resolves immediately).
+ * Creates a minimal mock of AuthService with controllable `isAuthenticated`,
+ * `initialized`, `getCurrentUserProfile`, and `terminateSession`.
  */
-function createAuthServiceMock(authenticated: boolean) {
+function createAuthServiceMock(
+  authenticated: boolean,
+  profile: User | null = authenticated ? buildUserProfile(true) : null,
+) {
   return {
     isAuthenticated: signal(authenticated),
     session: signal(null),
     initialized: signal(true),
     waitForInitialization: vi.fn(() => Promise.resolve()),
+    getCurrentUserProfile: vi.fn().mockResolvedValue(profile),
+    terminateSession: vi.fn().mockResolvedValue(undefined),
   };
 }
 
@@ -110,5 +125,44 @@ describe('authGuard', () => {
     expect(mockService.waitForInitialization).toHaveBeenCalledOnce();
     // After initialization, isAuthenticated() returns false → redirect.
     expect(result).toBeInstanceOf(UrlTree);
+  });
+
+  it('should refresh user profile when authenticated and allow active accounts without terminating session', async () => {
+    const mockService = createAuthServiceMock(true, buildUserProfile(true));
+    TestBed.overrideProvider(AuthService, { useValue: mockService });
+
+    const result = await runGuard();
+
+    expect(mockService.getCurrentUserProfile).toHaveBeenCalledWith(true);
+    expect(mockService.terminateSession).not.toHaveBeenCalled();
+    expect(result).toBe(true);
+  });
+
+  it('should terminate session and redirect to /login?reason=inactive when user becomes inactive', async () => {
+    const mockService = createAuthServiceMock(true, buildUserProfile(false));
+    TestBed.overrideProvider(AuthService, { useValue: mockService });
+
+    const result = await runGuard();
+
+    expect(mockService.terminateSession).toHaveBeenCalledOnce();
+    expect(result).toBeInstanceOf(UrlTree);
+    const router = TestBed.inject(Router);
+    expect((result as UrlTree).toString()).toBe(
+      router.createUrlTree(['/login'], { queryParams: { reason: 'inactive' } }).toString(),
+    );
+  });
+
+  it('should terminate session and redirect to /login?reason=inactive when profile is null', async () => {
+    const mockService = createAuthServiceMock(true, null);
+    TestBed.overrideProvider(AuthService, { useValue: mockService });
+
+    const result = await runGuard();
+
+    expect(mockService.terminateSession).toHaveBeenCalledOnce();
+    expect(result).toBeInstanceOf(UrlTree);
+    const router = TestBed.inject(Router);
+    expect((result as UrlTree).toString()).toBe(
+      router.createUrlTree(['/login'], { queryParams: { reason: 'inactive' } }).toString(),
+    );
   });
 });

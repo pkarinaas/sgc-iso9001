@@ -1,16 +1,22 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { signal } from '@angular/core';
 import { ComponentFixture, TestBed } from '@angular/core/testing';
+import { By } from '@angular/platform-browser';
+import { provideRouter } from '@angular/router';
 import { provideNoopAnimations } from '@angular/platform-browser/animations';
-import { FilterService, MessageService, ConfirmationService } from 'primeng/api';
+import { FilterService, MessageService, ConfirmationService, type Confirmation } from 'primeng/api';
+import { Menu } from 'primeng/menu';
+import type { Table } from 'primeng/table';
+import type { Select } from 'primeng/select';
 
 const mockSavePdf = vi.fn();
+const mockPdfText = vi.fn();
 vi.mock('jspdf', () => {
   return {
     default: class MockJsPDF {
       setFontSize = vi.fn();
       setTextColor = vi.fn();
-      text = vi.fn();
+      text = mockPdfText;
       save = mockSavePdf;
     },
   };
@@ -18,18 +24,20 @@ vi.mock('jspdf', () => {
 
 const mockAutoTable = vi.fn();
 vi.mock('jspdf-autotable', () => ({
-  default: (...args: any[]) => mockAutoTable(...args),
+  default: (...args: unknown[]) => mockAutoTable(...args),
 }));
 
 const mockSaveAs = vi.fn();
 vi.mock('file-saver', () => ({
-  saveAs: (...args: any[]) => mockSaveAs(...args),
+  saveAs: (...args: unknown[]) => mockSaveAs(...args),
 }));
 
 import * as XLSX from 'xlsx';
 import { DocumentListComponent } from './document-list';
 import { AuthService } from '../../../core/services/auth.service';
+import { AuditReportService } from '../../../core/services/audit-report.service';
 import { DocumentService } from '../../../core/services/document.service';
+import { ProcessService } from '../../../core/services/process.service';
 import type { Document, DriveSyncSnapshot } from '../../../core/models/document.model';
 
 describe('DocumentListComponent', () => {
@@ -51,8 +59,14 @@ describe('DocumentListComponent', () => {
   ];
 
   const mockAuthService = {
+    getUserRoles: vi.fn().mockResolvedValue(['ADMIN']),
     getUserRole: vi.fn().mockResolvedValue('ADMIN'),
+    userRoles: signal<string[]>(['ADMIN']),
     userRole: signal<string | null>('ADMIN'),
+    hasRole: vi.fn((role: string) => mockAuthService.userRoles().includes(role.toUpperCase())),
+    hasAnyRole: vi.fn((roles: readonly string[]) =>
+      roles.some((r) => mockAuthService.userRoles().includes(r.toUpperCase())),
+    ),
   };
 
   const mockDocumentService = {
@@ -74,11 +88,76 @@ describe('DocumentListComponent', () => {
     downloadWatermarkedDocument: vi.fn().mockResolvedValue(undefined),
   };
 
+  const mockProcesses = [
+    {
+      id: 'proc-1',
+      code: 'quimica_clinica',
+      name: 'Química Clínica',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-2',
+      code: 'hematologia',
+      name: 'Hematología',
+      description: null,
+      is_active: true,
+      created_at: '',
+      updated_at: '',
+    },
+    {
+      id: 'proc-3',
+      code: 'legacy_inactivo',
+      name: 'Proceso Histórico Inactivo',
+      description: null,
+      is_active: false,
+      created_at: '',
+      updated_at: '',
+    },
+  ];
+
+  const mockProcessService = {
+    processes: signal(mockProcesses),
+    activeProcesses: signal(mockProcesses.filter((p) => p.is_active)),
+    loading: signal<boolean>(false),
+    getProcesses: vi.fn().mockResolvedValue(mockProcesses),
+    getProcessLabel: vi.fn((code: string | null | undefined, fallback = 'N/A') => {
+      if (!code) return fallback;
+      const found = mockProcesses.find((p) => p.code === code);
+      return found ? found.name : code;
+    }),
+    getSelectableProcesses: vi.fn((assigned: readonly string[] = []) => {
+      const active = mockProcesses.filter((p) => p.is_active);
+      const extras = assigned
+        .filter((code) => !active.some((p) => p.code === code))
+        .map(
+          (code) =>
+            mockProcesses.find((p) => p.code === code) ?? {
+              id: code,
+              code,
+              name: code,
+              description: null,
+              is_active: false,
+              created_at: '',
+              updated_at: '',
+            },
+        );
+      return [...active, ...extras];
+    }),
+  };
+
+  const mockAuditReportService = {
+    getDocumentHistory: vi.fn().mockResolvedValue([]),
+  };
+
   let mockMessageService: MessageService;
 
   beforeEach(async () => {
     vi.clearAllMocks();
     mockDocumentService.documents.set([...mockDocuments]);
+    mockAuditReportService.getDocumentHistory.mockResolvedValue([]);
     mockDocumentService.retryDriveSync.mockResolvedValue(undefined);
     mockDocumentService.getDriveSyncStatus.mockResolvedValue(null);
     mockDocumentService.updateLocalDriveSyncState.mockImplementation(
@@ -110,11 +189,14 @@ describe('DocumentListComponent', () => {
     await TestBed.configureTestingModule({
       imports: [DocumentListComponent],
       providers: [
+        provideRouter([]),
         provideNoopAnimations(),
         FilterService,
         ConfirmationService,
         { provide: AuthService, useValue: mockAuthService },
+        { provide: AuditReportService, useValue: mockAuditReportService },
         { provide: DocumentService, useValue: mockDocumentService },
+        { provide: ProcessService, useValue: mockProcessService },
         { provide: MessageService, useValue: mockMessageService },
       ],
     })
@@ -133,11 +215,52 @@ describe('DocumentListComponent', () => {
     fixture.detectChanges();
   });
 
-  // Component lifecycle
-
-  it('should create the component', () => {
-    expect(component).toBeTruthy();
+  it('should render the Volver al Repositorio back-link pointing to /documents', () => {
+    const backLink = fixture.nativeElement.querySelector(
+      '#link-back-to-repository',
+    ) as HTMLAnchorElement | null;
+    expect(backLink).toBeTruthy();
+    expect(backLink?.getAttribute('routerLink')).toBe('/documents');
+    expect(backLink?.classList.contains('sgc-back-link')).toBe(true);
+    expect(backLink?.textContent).toContain('Volver al Repositorio');
   });
+
+  it('should allow READER to view all APPROVED documents across processes and filter by process', () => {
+    mockDocumentService.documents.set([
+      {
+        ...mockDocuments[0],
+        id: 'doc-approved-qc',
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+      },
+      {
+        ...mockDocuments[1],
+        id: 'doc-approved-hm',
+        status: 'APPROVED',
+        process_area: 'hematologia',
+      },
+    ]);
+    component.currentUserRole = 'READER';
+    component.selectedProcess = null;
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual([
+      'doc-approved-qc',
+      'doc-approved-hm',
+    ]);
+    expect(component.processFilterOptions().map((option) => option.code)).toEqual([
+      null,
+      'quimica_clinica',
+      'hematologia',
+    ]);
+
+    component.selectedProcess = 'hematologia';
+    fixture.detectChanges();
+
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-approved-hm']);
+  });
+
+  // Component lifecycle
 
   it('should initialize dialog state and form controls correctly', () => {
     expect(component.isDialogVisible).toBe(false);
@@ -268,7 +391,7 @@ describe('DocumentListComponent', () => {
 
   it('should update selectedStatus and filter documents table on status change', () => {
     const filterSpy = vi.fn();
-    const mockTable = { filter: filterSpy } as any;
+    const mockTable = { filter: filterSpy } as unknown as Table;
 
     component.onStatusChange({ value: 'APPROVED' }, mockTable);
 
@@ -282,12 +405,77 @@ describe('DocumentListComponent', () => {
 
   it('should call hide on the select component when onStatusChange is triggered', () => {
     const filterSpy = vi.fn();
-    const mockTable = { filter: filterSpy } as any;
-    const mockSelect = { hide: vi.fn() } as any;
+    const mockTable = { filter: filterSpy } as unknown as Table;
+    const mockSelect = { hide: vi.fn() } as unknown as Select;
 
     component.onStatusChange({ value: 'REVIEWED' }, mockTable, mockSelect);
 
     expect(mockSelect.hide).toHaveBeenCalled();
+  });
+
+  it('should render process filter select and load dynamic options from ProcessService including historical document processes', () => {
+    mockDocumentService.documents.set([
+      { ...mockDocuments[0], id: 'doc-q', process_area: 'quimica_clinica' },
+      { ...mockDocuments[0], id: 'doc-legacy', process_area: 'legacy_inactivo' },
+    ]);
+    fixture.detectChanges();
+
+    const processSelectEl = fixture.nativeElement.querySelector(
+      '.doc-list-filters #select-doc-process-filter',
+    ) as HTMLElement | null;
+    expect(processSelectEl).not.toBeNull();
+    expect(component.selectedProcess).toBeNull();
+
+    expect(component.processFilterOptions()).toEqual([
+      { name: 'Todos los procesos', code: null },
+      { name: 'Química Clínica', code: 'quimica_clinica' },
+      { name: 'Hematología', code: 'hematologia' },
+      { name: 'Proceso Histórico Inactivo', code: 'legacy_inactivo' },
+    ]);
+  });
+
+  it('should update selectedProcess, filter table and displayedDocuments reactively, and reset on clear', () => {
+    mockDocumentService.documents.set([
+      {
+        ...mockDocuments[0],
+        id: 'doc-q',
+        code: 'SGC-QC-001',
+        title: 'Protocolo Química',
+        process_area: 'quimica_clinica',
+      },
+      {
+        ...mockDocuments[0],
+        id: 'doc-h',
+        code: 'SGC-HM-001',
+        title: 'Protocolo Hematología',
+        process_area: 'hematologia',
+      },
+    ]);
+    fixture.detectChanges();
+
+    const filterSpy = vi.fn();
+    const mockTable = { filter: filterSpy } as unknown as Table;
+    const mockSelect = { hide: vi.fn() } as unknown as Select;
+
+    component.onProcessChange({ value: 'quimica_clinica' }, mockTable, mockSelect);
+    fixture.detectChanges();
+
+    expect(component.selectedProcess).toBe('quimica_clinica');
+    expect(filterSpy).toHaveBeenCalledWith('quimica_clinica', 'process_area', 'processEquals');
+    expect(mockSelect.hide).toHaveBeenCalled();
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-q']);
+
+    const renderedText =
+      (fixture.nativeElement.querySelector('tbody') as HTMLElement | null)?.textContent ?? '';
+    expect(renderedText).toContain('Protocolo Química');
+    expect(renderedText).not.toContain('Protocolo Hematología');
+
+    component.onProcessChange({ value: null }, mockTable, mockSelect);
+    fixture.detectChanges();
+
+    expect(component.selectedProcess).toBeNull();
+    expect(filterSpy).toHaveBeenCalledWith(null, 'process_area', 'processEquals');
+    expect(component.displayedDocuments.map((doc) => doc.id)).toEqual(['doc-q', 'doc-h']);
   });
 
   // Deletion logic and permissions
@@ -324,9 +512,9 @@ describe('DocumentListComponent', () => {
 
   it('should call deleteDocument, show success toast and reload documents when delete is accepted', async () => {
     const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
-    let acceptCallback: (() => Promise<void>) | undefined;
-    vi.spyOn(confirmationService, 'confirm').mockImplementation((config: any) => {
-      acceptCallback = config.accept;
+    let acceptCallback: (() => unknown) | undefined;
+    vi.spyOn(confirmationService, 'confirm').mockImplementation((config: Confirmation) => {
+      acceptCallback = config.accept as (() => unknown) | undefined;
       return confirmationService;
     });
 
@@ -352,9 +540,9 @@ describe('DocumentListComponent', () => {
       new Error('Violates row-level security policy'),
     );
     const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
-    let acceptCallback: (() => Promise<void>) | undefined;
-    vi.spyOn(confirmationService, 'confirm').mockImplementation((config: any) => {
-      acceptCallback = config.accept;
+    let acceptCallback: (() => unknown) | undefined;
+    vi.spyOn(confirmationService, 'confirm').mockImplementation((config: Confirmation) => {
+      acceptCallback = config.accept as (() => unknown) | undefined;
       return confirmationService;
     });
 
@@ -392,15 +580,24 @@ describe('DocumentListComponent', () => {
     ]);
     expect(component.selectedNewStatus).toBe('APPROVED');
 
-    // APPROVED -> OBSOLETE
+    // APPROVED -> OBSOLETE and DISCONTINUED (for ADMIN / APPROVER)
     const approvedDoc = { ...mockDocuments[0], status: 'APPROVED' as const };
     component.openStatusModal(approvedDoc);
-    expect(component.availableStates).toEqual([{ label: 'Obsoleto', value: 'OBSOLETE' }]);
+    expect(component.availableStates).toEqual([
+      { label: 'Obsoleto', value: 'OBSOLETE' },
+      { label: 'Dado de baja', value: 'DISCONTINUED' },
+    ]);
     expect(component.selectedNewStatus).toBe('OBSOLETE');
 
     // OBSOLETE -> none
     const obsoleteDoc = { ...mockDocuments[0], status: 'OBSOLETE' as const };
     component.openStatusModal(obsoleteDoc);
+    expect(component.availableStates).toEqual([]);
+    expect(component.selectedNewStatus).toBeNull();
+
+    // DISCONTINUED -> none
+    const discontinuedDoc = { ...mockDocuments[0], status: 'DISCONTINUED' as const };
+    component.openStatusModal(discontinuedDoc);
     expect(component.availableStates).toEqual([]);
     expect(component.selectedNewStatus).toBeNull();
   });
@@ -518,6 +715,50 @@ describe('DocumentListComponent', () => {
       expect(displayed.length).toBe(2);
       expect(displayed.some((d) => d.status === 'OBSOLETE')).toBe(true);
     });
+
+    it('should include Dado de baja in statusOptions, resolve label, hide DISCONTINUED by default, and show/export when filtered', () => {
+      expect(
+        component.statusOptions.some(
+          (opt) => opt.value === 'DISCONTINUED' && opt.label === 'Dado de baja',
+        ),
+      ).toBe(true);
+      expect(component.getStatusLabel('DISCONTINUED')).toBe('Dado de baja');
+
+      const mixedDocs: Document[] = [
+        { ...mockDocuments[0], id: 'doc-approved', code: 'SGC-AP-001', status: 'APPROVED' },
+        { ...mockDocuments[0], id: 'doc-obsolete', code: 'SGC-OB-001', status: 'OBSOLETE' },
+        { ...mockDocuments[0], id: 'doc-disc', code: 'SGC-DB-001', status: 'DISCONTINUED' },
+      ];
+      mockDocumentService.documents.set(mixedDocs);
+      component.selectedStatus = null;
+      fixture.detectChanges();
+
+      expect(component.displayedDocuments.some((d) => d.status === 'DISCONTINUED')).toBe(false);
+
+      component.selectedStatus = 'DISCONTINUED';
+      fixture.detectChanges();
+
+      const discOnly = component.displayedDocuments.filter((d) => d.status === 'DISCONTINUED');
+      expect(discOnly).toHaveLength(1);
+      const discBadge = fixture.nativeElement.querySelector(
+        '.sgc-badge[data-status="DISCONTINUED"]',
+      ) as HTMLElement | null;
+      expect(discBadge?.textContent).toContain('Dado de baja');
+
+      mockAutoTable.mockClear();
+      const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+      component.exportPdf();
+      component.exportExcel();
+
+      const pdfBody = mockAutoTable.mock.calls[0][1].body as string[][];
+      expect(pdfBody.some((row) => row[0] === 'SGC-DB-001' && row[4] === 'Dado de baja')).toBe(
+        true,
+      );
+      const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+      expect(
+        exportedRows.some((row) => row['Código'] === 'SGC-DB-001' && row['Estado'] === 'Dado de baja'),
+      ).toBe(true);
+    });
   });
 
   describe('Role-Based Action Logic', () => {
@@ -525,47 +766,52 @@ describe('DocumentListComponent', () => {
     const reviewedDoc: Document = { ...mockDocuments[0], id: 'd-2', status: 'REVIEWED' };
     const approvedDoc: Document = { ...mockDocuments[0], id: 'd-3', status: 'APPROVED' };
     const obsoleteDoc: Document = { ...mockDocuments[0], id: 'd-4', status: 'OBSOLETE' };
+    const discontinuedDoc: Document = { ...mockDocuments[0], id: 'd-5', status: 'DISCONTINUED' };
 
-    it('canViewActions should return false for VIEWER and true for other roles', () => {
-      expect(component.canViewActions('VIEWER')).toBe(false);
+    it('canViewActions should return false for READER and true for other roles', () => {
+      expect(component.canViewActions('READER')).toBe(false);
       expect(component.canViewActions('ADMIN')).toBe(true);
       expect(component.canViewActions('EDITOR')).toBe(true);
       expect(component.canViewActions('REVIEWER')).toBe(true);
       expect(component.canViewActions('APPROVER')).toBe(true);
     });
 
-    it('canDelete should return false for VIEWER for all document states', () => {
-      expect(component.canDelete(draftDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(reviewedDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(approvedDoc, 'VIEWER')).toBe(false);
-      expect(component.canDelete(obsoleteDoc, 'VIEWER')).toBe(false);
+    it('canDelete should return false for READER for all document states', () => {
+      expect(component.canDelete(draftDoc, 'READER')).toBe(false);
+      expect(component.canDelete(reviewedDoc, 'READER')).toBe(false);
+      expect(component.canDelete(approvedDoc, 'READER')).toBe(false);
+      expect(component.canDelete(obsoleteDoc, 'READER')).toBe(false);
+      expect(component.canDelete(discontinuedDoc, 'READER')).toBe(false);
     });
 
     it('canDelete should return true for allowed roles only on DRAFT and REVIEWED documents', () => {
       ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'].forEach((role) => {
         expect(component.canDelete(draftDoc, role)).toBe(true);
         expect(component.canDelete(reviewedDoc, role)).toBe(true);
-        // Traceability rule: NO ONE can delete APPROVED or OBSOLETE
+        // Traceability rule: NO ONE can delete APPROVED, OBSOLETE, or DISCONTINUED
         expect(component.canDelete(approvedDoc, role)).toBe(false);
         expect(component.canDelete(obsoleteDoc, role)).toBe(false);
+        expect(component.canDelete(discontinuedDoc, role)).toBe(false);
       });
     });
 
-    it('canChangeStatus should return false for VIEWER for all states', () => {
-      expect(component.canChangeStatus(draftDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(reviewedDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(approvedDoc, 'VIEWER')).toBe(false);
-      expect(component.canChangeStatus(obsoleteDoc, 'VIEWER')).toBe(false);
+    it('canChangeStatus should return false for READER for all states', () => {
+      expect(component.canChangeStatus(draftDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(reviewedDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(approvedDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(obsoleteDoc, 'READER')).toBe(false);
+      expect(component.canChangeStatus(discontinuedDoc, 'READER')).toBe(false);
     });
 
-    it('canChangeStatus should return false for OBSOLETE documents for all roles', () => {
-      ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'VIEWER'].forEach((role) => {
+    it('canChangeStatus should return false for OBSOLETE and DISCONTINUED documents for all roles', () => {
+      ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER', 'READER'].forEach((role) => {
         expect(component.canChangeStatus(obsoleteDoc, role)).toBe(false);
+        expect(component.canChangeStatus(discontinuedDoc, role)).toBe(false);
       });
     });
 
-    it('canChangeStatus for EDITOR: only allows transitioning DRAFT documents', () => {
-      expect(component.canChangeStatus(draftDoc, 'EDITOR')).toBe(true);
+    it('canChangeStatus for EDITOR: returns false for all states (DRAFT edits only)', () => {
+      expect(component.canChangeStatus(draftDoc, 'EDITOR')).toBe(false);
       expect(component.canChangeStatus(reviewedDoc, 'EDITOR')).toBe(false);
       expect(component.canChangeStatus(approvedDoc, 'EDITOR')).toBe(false);
     });
@@ -588,19 +834,201 @@ describe('DocumentListComponent', () => {
       expect(component.canChangeStatus(approvedDoc, 'ADMIN')).toBe(true);
     });
 
-    it('should not render upload, status, or delete buttons in DOM when role is VIEWER', () => {
-      component.currentUserRole = 'VIEWER';
+    it('openStatusModal should expose only role-permitted transitions for REVIEWER, APPROVER, EDITOR, and READER', () => {
+      component.currentUserRole = 'REVIEWER';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([{ label: 'Revisado', value: 'REVIEWED' }]);
+      component.openStatusModal(reviewedDoc);
+      expect(component.availableStates).toEqual([{ label: 'Borrador', value: 'DRAFT' }]);
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([]);
+
+      component.currentUserRole = 'APPROVER';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([]);
+      component.openStatusModal(reviewedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Aprobado', value: 'APPROVED' },
+        { label: 'Borrador', value: 'DRAFT' },
+      ]);
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'EDITOR';
+      component.openStatusModal(draftDoc);
+      expect(component.availableStates).toEqual([]);
+
+      component.currentUserRole = 'READER';
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([]);
+    });
+
+    it('canDiscontinue should allow only ADMIN and APPROVER on APPROVED documents and block all others', () => {
+      expect(component.canDiscontinue(approvedDoc, 'ADMIN')).toBe(true);
+      expect(component.canDiscontinue(approvedDoc, 'APPROVER')).toBe(true);
+      expect(component.canDiscontinue(approvedDoc, 'EDITOR')).toBe(false);
+      expect(component.canDiscontinue(approvedDoc, 'REVIEWER')).toBe(false);
+      expect(component.canDiscontinue(approvedDoc, 'READER')).toBe(false);
+
+      expect(component.canDiscontinue(draftDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(reviewedDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(obsoleteDoc, 'ADMIN')).toBe(false);
+      expect(component.canDiscontinue(discontinuedDoc, 'ADMIN')).toBe(false);
+    });
+
+    it('should NOT render an inline Dar de baja button in table actions and expose Dado de baja in status modal for ADMIN and APPROVER', () => {
+      component.currentUserRole = 'ADMIN';
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + mockDocuments[0].id),
+      ).toBeNull();
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'APPROVER';
+      fixture.detectChanges();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + mockDocuments[0].id),
+      ).toBeNull();
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([
+        { label: 'Obsoleto', value: 'OBSOLETE' },
+        { label: 'Dado de baja', value: 'DISCONTINUED' },
+      ]);
+
+      component.currentUserRole = 'READER';
+      component.openStatusModal(approvedDoc);
+      expect(component.availableStates).toEqual([]);
+    });
+
+    it('should require irreversible Spanish confirmation in status modal before persisting DISCONTINUED and keep modal open on cancel', async () => {
+      component.currentUserRole = 'APPROVER';
+      const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
+      const confirmSpy = vi
+        .spyOn(confirmationService, 'confirm')
+        .mockImplementation(() => confirmationService);
+
+      component.openStatusModal(approvedDoc);
+      component.selectedNewStatus = 'DISCONTINUED';
+
+      await component.saveStatus();
+
+      expect(confirmSpy).toHaveBeenCalledTimes(1);
+      const confirmConfig = confirmSpy.mock.calls[0][0];
+      expect(confirmConfig.header).toBe('Confirmar Baja de Documento');
+      expect(confirmConfig.message).toContain('Esta acción es irreversible');
+      expect(mockDocumentService.updateDocumentStatus).not.toHaveBeenCalled();
+      expect(component.isStatusModalVisible).toBe(true);
+
+      mockDocumentService.updateDocumentStatus.mockResolvedValueOnce(undefined);
+      mockDocumentService.loadDocuments.mockResolvedValueOnce(undefined);
+
+      confirmConfig.accept?.();
+      await vi.waitFor(() => {
+        expect(mockDocumentService.updateDocumentStatus).toHaveBeenCalledWith(
+          approvedDoc.id,
+          'DISCONTINUED',
+        );
+      });
+
+      expect(component.isStatusModalVisible).toBe(false);
+      expect(mockDocumentService.loadDocuments).toHaveBeenCalled();
+      expect(mockMessageService.add).toHaveBeenCalledWith(
+        expect.objectContaining({
+          severity: 'success',
+          summary: 'Documento dado de baja',
+        }),
+      );
+    });
+
+    it('should show error toast and reset isUpdatingStatus when confirming DISCONTINUED fails in status modal', async () => {
+      component.currentUserRole = 'ADMIN';
+      const confirmationService = fixture.debugElement.injector.get(ConfirmationService);
+      vi.spyOn(confirmationService, 'confirm').mockImplementation((opts: Confirmation) => {
+        opts.accept?.();
+        return confirmationService;
+      });
+      mockDocumentService.updateDocumentStatus.mockRejectedValueOnce(new Error('Update failed'));
+
+      component.openStatusModal(approvedDoc);
+      component.selectedNewStatus = 'DISCONTINUED';
+
+      await component.saveStatus();
+      await vi.waitFor(() => {
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error',
+            detail: 'Update failed',
+          }),
+        );
+      });
+      expect(component.isUpdatingStatus).toBe(false);
+    });
+
+    it('should block edit, transition, delete, and discontinue actions for terminal DISCONTINUED documents even as ADMIN', () => {
+      component.currentUserRole = 'ADMIN';
+      mockDocumentService.documents.set([discontinuedDoc]);
+      component.selectedStatus = 'DISCONTINUED';
+      fixture.detectChanges();
+
+      expect(component.canEdit(discontinuedDoc)).toBe(false);
+      expect(component.canChangeStatus(discontinuedDoc)).toBe(false);
+      expect(component.canDelete(discontinuedDoc)).toBe(false);
+      expect(component.canDiscontinue(discontinuedDoc)).toBe(false);
+
+      component.openEditDocumentModal(discontinuedDoc);
+      expect(component.isEditModalVisible).toBe(false);
+
+      expect(fixture.nativeElement.querySelector('#btn-edit-' + discontinuedDoc.id)).toBeNull();
+      expect(fixture.nativeElement.querySelector('#btn-status-' + discontinuedDoc.id)).toBeNull();
+      expect(fixture.nativeElement.querySelector('#btn-delete-' + discontinuedDoc.id)).toBeNull();
+      expect(
+        fixture.nativeElement.querySelector('#btn-discontinue-' + discontinuedDoc.id),
+      ).toBeNull();
+    });
+
+    it('should not render upload, status, delete, or discontinue buttons in DOM when role is READER', () => {
+      component.currentUserRole = 'READER';
       fixture.detectChanges();
 
       const uploadBtn = fixture.nativeElement.querySelector('#btn-upload-document');
       const statusBtn = fixture.nativeElement.querySelector('#btn-status-' + mockDocuments[0].id);
       const deleteBtn = fixture.nativeElement.querySelector('#btn-delete-' + mockDocuments[0].id);
       const editBtn = fixture.nativeElement.querySelector('#btn-edit-' + mockDocuments[0].id);
+      const discontinueBtn = fixture.nativeElement.querySelector(
+        '#btn-discontinue-' + mockDocuments[0].id,
+      );
 
       expect(uploadBtn).toBeNull();
       expect(statusBtn).toBeNull();
       expect(deleteBtn).toBeNull();
       expect(editBtn).toBeNull();
+      expect(discontinueBtn).toBeNull();
+    });
+
+    it('should evaluate combined permissions for multi-role users (e.g. REVIEWER + APPROVER)', () => {
+      component.currentUserRoles = ['READER', 'REVIEWER', 'APPROVER'];
+      expect(component.isAdmin).toBe(false);
+      expect(component.canViewActions()).toBe(true);
+      expect(component.canViewAuditHistory()).toBe(true);
+      expect(component.canRetryDriveSync()).toBe(true);
+      expect(component.canChangeStatus(draftDoc)).toBe(true);
+      expect(component.canChangeStatus(reviewedDoc)).toBe(true);
+      expect(component.canChangeStatus(approvedDoc)).toBe(true);
+      expect(component.canChangeStatus(obsoleteDoc)).toBe(false);
+      expect(component.canDelete(draftDoc)).toBe(true);
+      expect(component.canDelete(approvedDoc)).toBe(false);
+
+      component.currentUserRoles = ['READER', 'ADMIN'];
+      expect(component.isAdmin).toBe(true);
+      expect(component.canChangeStatus(draftDoc)).toBe(true);
     });
   });
 
@@ -907,7 +1335,7 @@ describe('DocumentListComponent', () => {
         component.currentUserRole = 'EDITOR';
         expect(component.isAdmin).toBe(false);
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         expect(component.isAdmin).toBe(false);
 
         component.currentUserRole = null;
@@ -958,6 +1386,30 @@ describe('DocumentListComponent', () => {
         expect(component.editingDocument).toBeNull();
       });
 
+      it('should populate uploadProcessOptions with active processes, preserve inactive processes on edit, and resolve process labels dynamically', () => {
+        expect(mockProcessService.getProcesses).toHaveBeenCalledWith(true);
+        expect(component.uploadProcessOptions().map((p) => p.code)).toEqual([
+          'quimica_clinica',
+          'hematologia',
+        ]);
+        expect(component.getProcessAreaLabel('quimica_clinica')).toBe('Química Clínica');
+        expect(component.getProcessAreaLabel('legacy_inactivo')).toBe(
+          'Proceso Histórico Inactivo',
+        );
+        expect(component.getProcessAreaLabel('codigo_custom')).toBe('codigo_custom');
+        expect(component.getProcessAreaLabel(null)).toBe('N/A');
+
+        component.openEditDocumentModal({
+          ...mockDocuments[0],
+          process_area: 'legacy_inactivo',
+        });
+        expect(component.editProcessOptions().map((p) => p.code)).toEqual([
+          'quimica_clinica',
+          'hematologia',
+          'legacy_inactivo',
+        ]);
+      });
+
       it('should validate required fields in editDocumentForm', () => {
         component.openEditDocumentModal(mockDocuments[0]);
 
@@ -1000,17 +1452,6 @@ describe('DocumentListComponent', () => {
     });
 
     describe('Master Document List Export', () => {
-      it('should display subtitle inside table card and remove it from page header', () => {
-        const cardTitle = fixture.nativeElement.querySelector('.doc-list-table-card h2');
-        const headerSubtitle = fixture.nativeElement.querySelector('.doc-list-header__subtitle');
-
-        expect(cardTitle).not.toBeNull();
-        expect(cardTitle.textContent).toContain(
-          'Listado Maestro de Documentos del Sistema de Gestión de Calidad',
-        );
-        expect(headerSubtitle).toBeNull();
-      });
-
       it('should render the download icon button and initialize popup menu items', () => {
         const btnExportMenu = fixture.nativeElement.querySelector(
           '#btn-export-menu',
@@ -1025,10 +1466,16 @@ describe('DocumentListComponent', () => {
         expect(component.exportMenuItems[0].icon).toBe('pi pi-file-pdf');
         expect(component.exportMenuItems[1].label).toBe('Exportar a Excel');
         expect(component.exportMenuItems[1].icon).toBe('pi pi-file-excel');
+
+        const exportMenuEl = fixture.debugElement.query(By.directive(Menu));
+        expect(exportMenuEl).not.toBeNull();
+        const exportMenu = exportMenuEl.componentInstance as Menu;
+        expect(exportMenu.appendTo()).toBe('body');
+        expect(exportMenu.style()?.['maxWidth']).toBe('calc(100vw - 2rem)');
       });
 
       it('should call exportPdf when PDF menu item command is triggered', () => {
-        const exportPdfSpy = vi.spyOn(component, 'exportPdf').mockImplementation(() => {});
+        const exportPdfSpy = vi.spyOn(component, 'exportPdf').mockImplementation(() => undefined);
 
         component.exportMenuItems[0].command?.({
           originalEvent: new Event('click'),
@@ -1039,7 +1486,7 @@ describe('DocumentListComponent', () => {
       });
 
       it('should call exportExcel when Excel menu item command is triggered', () => {
-        const exportExcelSpy = vi.spyOn(component, 'exportExcel').mockImplementation(() => {});
+        const exportExcelSpy = vi.spyOn(component, 'exportExcel').mockImplementation(() => undefined);
 
         component.exportMenuItems[1].command?.({
           originalEvent: new Event('click'),
@@ -1134,7 +1581,7 @@ describe('DocumentListComponent', () => {
         expect(callArgs.head[0]).toEqual([
           'Código',
           'Título',
-          'Área / Proceso',
+          'Proceso',
           'Versión',
           'Estado',
           'Fecha',
@@ -1151,7 +1598,9 @@ describe('DocumentListComponent', () => {
         component.exportExcel();
 
         expect(jsonToSheetSpy).toHaveBeenCalled();
-        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as any[];
+        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows[0]).toHaveProperty('Proceso');
+        expect(exportedRows[0]).not.toHaveProperty('Área / Proceso');
         expect(exportedRows[0]).toHaveProperty('Fecha');
         expect(exportedRows[0]['Fecha']).toBe(
           component.getFormattedDocumentDate(mockDocuments[0]),
@@ -1160,6 +1609,60 @@ describe('DocumentListComponent', () => {
           expect.any(Blob),
           'listado_maestro_sgc.xlsx',
         );
+      });
+
+      it('should export only process-filtered documents to PDF and Excel and include active process in PDF header', () => {
+        mockDocumentService.documents.set([
+          {
+            ...mockDocuments[0],
+            id: 'doc-q',
+            code: 'SGC-QC-001',
+            title: 'Protocolo Química',
+            process_area: 'quimica_clinica',
+          },
+          {
+            ...mockDocuments[0],
+            id: 'doc-h',
+            code: 'SGC-HM-001',
+            title: 'Protocolo Hematología',
+            process_area: 'hematologia',
+          },
+        ]);
+        fixture.detectChanges();
+
+        mockPdfText.mockClear();
+        mockAutoTable.mockClear();
+        mockSavePdf.mockClear();
+        mockSaveAs.mockClear();
+        const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+
+        component.exportPdf();
+        expect(mockAutoTable.mock.calls[0][1].startY).toBe(35);
+        expect(
+          mockPdfText.mock.calls.some((call) => String(call[0]).startsWith('Proceso: ')),
+        ).toBe(false);
+
+        mockPdfText.mockClear();
+        mockAutoTable.mockClear();
+
+        component.onProcessChange({ value: 'quimica_clinica' });
+        fixture.detectChanges();
+
+        component.exportPdf();
+        expect(
+          mockPdfText.mock.calls.some((call) => call[0] === 'Proceso: Química Clínica'),
+        ).toBe(true);
+        const pdfConfig = mockAutoTable.mock.calls[0][1];
+        expect(pdfConfig.startY).toBe(40);
+        expect(pdfConfig.body).toHaveLength(1);
+        expect(pdfConfig.body[0][0]).toBe('SGC-QC-001');
+        expect(pdfConfig.body[0][2]).toBe('Química Clínica');
+
+        component.exportExcel();
+        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows).toHaveLength(1);
+        expect(exportedRows[0]['Código']).toBe('SGC-QC-001');
+        expect(exportedRows[0]['Proceso']).toBe('Química Clínica');
       });
     });
 
@@ -1267,7 +1770,7 @@ describe('DocumentListComponent', () => {
         expect(indicator?.textContent?.trim()).toContain('Sincronizando');
       });
 
-      it('should render error pill and retry button for ADMIN/APPROVER when ERROR, hiding button for VIEWER', async () => {
+      it('should render error pill and retry button for ADMIN/APPROVER when ERROR, hiding button for READER', async () => {
         await fixture.whenStable();
         const errorDoc: Document = {
           ...mockDocuments[0],
@@ -1306,7 +1809,7 @@ describe('DocumentListComponent', () => {
           component.getDriveErrorTooltip({ ...errorDoc, drive_sync_error: null }),
         ).toBe('Error al sincronizar con Google Drive. Hacé clic en reintentar.');
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('#btn-retry-drive-doc-err')).toBeNull();
       });
@@ -1329,7 +1832,7 @@ describe('DocumentListComponent', () => {
         expect(sendBtn?.classList.contains('drive-send-btn')).toBe(true);
         expect(sendBtn?.querySelector('.pi-cloud-upload')).toBeTruthy();
 
-        component.currentUserRole = 'VIEWER';
+        component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(fixture.nativeElement.querySelector('#btn-send-drive-doc-null')).toBeNull();
         expect(fixture.nativeElement.querySelector('#status-drive-none-doc-null')).toBeTruthy();
@@ -1647,6 +2150,69 @@ describe('DocumentListComponent', () => {
           fixture.destroy();
           vi.useRealTimers();
         }
+      });
+    });
+
+    describe('Document Traceability History Drawer', () => {
+      it('should show history button for ADMIN and APPROVER and hide it for READER', () => {
+        const doc = mockDocuments[0];
+        component.currentUserRole = 'ADMIN';
+        fixture.detectChanges();
+        const adminBtn = fixture.nativeElement.querySelector(`#btn-history-${doc.id}`);
+        expect(adminBtn).toBeTruthy();
+        expect(adminBtn?.querySelector('.pi-history')).toBeTruthy();
+
+        component.currentUserRole = 'APPROVER';
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector(`#btn-history-${doc.id}`)).toBeTruthy();
+
+        component.currentUserRole = 'READER';
+        fixture.detectChanges();
+        expect(fixture.nativeElement.querySelector(`#btn-history-${doc.id}`)).toBeNull();
+      });
+
+      it('should open history drawer and load document history when clicking history button', async () => {
+        const doc = mockDocuments[0];
+        component.currentUserRole = 'ADMIN';
+        fixture.detectChanges();
+
+        const historyBtn = fixture.nativeElement.querySelector(
+          `#btn-history-${doc.id}`,
+        ) as HTMLButtonElement;
+        historyBtn.click();
+        fixture.detectChanges();
+        await fixture.whenStable();
+
+        expect(component.isHistoryDrawerVisible).toBe(true);
+        expect(component.selectedHistoryDocument).toEqual(doc);
+        expect(mockAuditReportService.getDocumentHistory).toHaveBeenCalledWith(doc.id);
+
+        component.onHistoryDrawerVisibleChange(false);
+        expect(component.isHistoryDrawerVisible).toBe(false);
+        expect(component.selectedHistoryDocument).toBeNull();
+      });
+    });
+
+    describe('Onboarding tour data-tour anchors', () => {
+      it('should render repository-table, repository-search, repository-upload-btn when permitted, and document-read-eye exclusively on the first row', () => {
+        component.currentUserRole = 'EDITOR';
+        mockDocumentService.documents.set([...mockDocuments]);
+        fixture.detectChanges();
+
+        const compiled = fixture.nativeElement as HTMLElement;
+        expect(compiled.querySelector('[data-tour="repository-table"]')).toBeTruthy();
+        expect(compiled.querySelector('input[data-tour="repository-search"]')).toBeTruthy();
+        expect(
+          compiled.querySelector('#btn-upload-document[data-tour="repository-upload-btn"]'),
+        ).toBeTruthy();
+
+        const eyeAnchors = compiled.querySelectorAll('[data-tour="document-read-eye"]');
+        expect(eyeAnchors).toHaveLength(1);
+        expect(eyeAnchors[0].id).toBe(`btn-view-${mockDocuments[0].id}`);
+
+        component.currentUserRole = 'READER';
+        fixture.detectChanges();
+        expect(compiled.querySelector('[data-tour="repository-upload-btn"]')).toBeNull();
       });
     });
   });

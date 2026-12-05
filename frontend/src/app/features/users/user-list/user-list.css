@@ -44,7 +44,7 @@
   max-width: 56ch;
 }
 
-/* "Nuevo Empleado" button */
+/* "Nuevo Usuario" button */
 .btn-new-employee {
   white-space: nowrap;
   background-color: #881337 !important;
@@ -85,6 +85,7 @@
 
 .user-list-filters {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 1rem;
   padding: 0.75rem 1.25rem;
@@ -93,7 +94,7 @@
 
 .user-list-filters__search {
   flex: 2.5;
-  min-width: 320px;
+  min-width: 240px;
 }
 
 .user-list-filters__search input {
@@ -112,6 +113,13 @@
 }
 
 /* Role Badges */
+
+.user-roles-cell {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  align-items: center;
+}
 
 .sgc-badge {
   display: inline-flex;
@@ -150,7 +158,7 @@
   border-color: #fde68a;
 }
 
-.sgc-badge[data-role='VIEWER'] {
+.sgc-badge[data-role='READER'] {
   background-color: #f8fafc;
   color: #475569;
   border-color: #e2e8f0;
@@ -337,6 +345,11 @@
   font-size: 0.875rem !important;
 }
 
+:host ::ng-deep .user-form-field .p-select.p-focus {
+  border-color: #881337 !important;
+  box-shadow: 0 0 0 1px rgba(136, 19, 55, 0.2) !important;
+}
+
 :host ::ng-deep .user-form-field .p-select .p-select-label {
   font-size: 0.875rem !important;
   line-height: 1.5 !important;
@@ -348,4 +361,38 @@
 :host ::ng-deep .user-form-field .p-select .p-select-label-empty {
   color: #94a3b8 !important;
   font-size: 0.875rem !important;
+}
+
+@media (max-width: 1024px) {
+  .user-list-filters {
+    width: 100%;
+  }
+}
+
+@media (max-width: 768px) {
+  .user-list-page {
+    padding: 1rem 0.25rem;
+  }
+
+  .user-list-filters {
+    padding: 0.75rem 0.875rem;
+  }
+}
+
+@media (max-width: 640px) {
+  .user-list-header {
+    align-items: stretch;
+  }
+
+  .btn-new-employee {
+    width: 100%;
+    justify-content: center;
+  }
+
+  .user-list-filters__search,
+  .user-list-filters__select {
+    flex: 1 1 100%;
+    min-width: 0;
+    width: 100%;
+  }
 }

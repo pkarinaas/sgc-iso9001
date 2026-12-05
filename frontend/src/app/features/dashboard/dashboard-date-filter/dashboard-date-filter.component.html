@@ -1,0 +1,89 @@
+<section
+  class="date-filter-bar"
+  aria-label="Filtro de fechas del dashboard"
+  id="dashboard-date-filter"
+>
+  <div class="date-filter-controls">
+    <!-- Predefined Period Pills -->
+    <div class="preset-group" role="group" aria-label="Períodos predefinidos">
+      @for (preset of presets; track preset.key) {
+        <button
+          type="button"
+          class="preset-pill"
+          [class.preset-pill-active]="activePreset() === preset.key"
+          [attr.aria-pressed]="activePreset() === preset.key"
+          [id]="'btn-preset-' + preset.key"
+          (click)="selectPreset(preset.key)"
+        >
+          {{ preset.label }}
+        </button>
+      }
+
+      @if (activePreset() === 'CUSTOM') {
+        <span class="preset-custom-badge" id="badge-preset-custom">Personalizado</span>
+      }
+    </div>
+
+    <!-- Custom Date Range Pickers -->
+    <div class="custom-range-group">
+      <div class="date-field">
+        <p-datepicker
+          inputId="datepicker-dashboard-start"
+          [ngModel]="startDate()"
+          (ngModelChange)="onStartDateChange($event)"
+          dateFormat="dd/mm/yy"
+          [maxDate]="startMaxDate()"
+          appendTo="body"
+          size="small"
+          placeholder="Desde"
+          ariaLabel="Fecha desde"
+          class="p-inputtext-sm w-full"
+          [class.ng-invalid]="isDateRangeInvalid()"
+          [class.ng-dirty]="isDateRangeInvalid()"
+        />
+      </div>
+
+      <div class="date-field">
+        <p-datepicker
+          inputId="datepicker-dashboard-end"
+          [ngModel]="endDate()"
+          (ngModelChange)="onEndDateChange($event)"
+          dateFormat="dd/mm/yy"
+          [minDate]="endMinDate() ?? undefined"
+          [maxDate]="today"
+          appendTo="body"
+          size="small"
+          placeholder="Hasta"
+          ariaLabel="Fecha hasta"
+          class="p-inputtext-sm w-full"
+          [class.ng-invalid]="isDateRangeInvalid()"
+          [class.ng-dirty]="isDateRangeInvalid()"
+        />
+      </div>
+    </div>
+
+    <!-- Reset Action -->
+    <div class="date-filter-reset">
+      <button
+        id="btn-clear-date-filter"
+        pButton
+        type="button"
+        class="p-button-secondary p-button-outlined p-button-sm date-filter-reset-btn"
+        title="Restablecer filtros"
+        aria-label="Limpiar filtros de fecha"
+        [disabled]="!hasActiveDateFilter()"
+        (click)="resetFilter()"
+      >
+        <i class="pi pi-refresh" pButtonIcon aria-hidden="true"></i>
+        <span pButtonLabel>Limpiar</span>
+      </button>
+    </div>
+  </div>
+
+  @if (isDateRangeInvalid()) {
+    <p class="date-filter-error" id="dashboard-date-filter-error" role="alert">
+      <i class="pi pi-exclamation-circle" aria-hidden="true"></i>
+      <span>La fecha &quot;Desde&quot; no puede ser posterior a la fecha &quot;Hasta&quot;.</span>
+    </p>
+  }
+</section>

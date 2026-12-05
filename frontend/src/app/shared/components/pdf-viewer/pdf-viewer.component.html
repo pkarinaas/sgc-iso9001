@@ -2,13 +2,28 @@
   [(visible)]="visible"
   [modal]="true"
   [maximizable]="true"
-  [style]="{ width: '90vw' }"
+  [style]="{ width: '95vw', 'max-width': '1100px' }"
+  styleClass="sgc-pdf-viewer-dialog"
   [header]="header"
   [closable]="true"
   appendTo="body"
   (onHide)="close()"
 >
   @if (src) {
+    <div class="pdf-viewer-fallback-bar">
+      <a
+        id="link-open-pdf-new-tab"
+        [href]="src"
+        target="_blank"
+        rel="noopener noreferrer"
+        class="pdf-viewer-open-tab-link"
+        aria-label="Abrir PDF en nueva pestaña"
+      >
+        <i class="pi pi-external-link" aria-hidden="true"></i>
+        <span>Abrir PDF en nueva pestaña</span>
+      </a>
+    </div>
+
     <ngx-extended-pdf-viewer
       [src]="src"
       [textLayer]="true"
@@ -22,18 +37,23 @@
       [showSecondaryToolbarButton]="false"
       [showEditorButtons]="false"
       [enablePrint]="false"
-      [height]="'80vh'"
+      [height]="'65vh'"
     ></ngx-extended-pdf-viewer>
 
     @if (requiresAcknowledgement) {
-      <div class="flex align-items-center gap-2 mt-3 p-3 border-top-1 surface-border bg-surface-50">
+      <div
+        class="pdf-ack-footer flex flex-wrap align-items-center gap-2 mt-3 p-3 border-top-1 surface-border bg-surface-50"
+      >
         <p-checkbox
           [(ngModel)]="acknowledgementChecked"
           (ngModelChange)="acknowledgementCheckedChange.emit($event)"
           [binary]="true"
           inputId="ack-check"
         ></p-checkbox>
-        <label for="ack-check" class="cursor-pointer font-medium text-color-secondary">
+        <label
+          for="ack-check"
+          class="pdf-ack-footer__label cursor-pointer font-medium text-color-secondary"
+        >
           Declaro haber leído y comprendido las directrices de este documento.
         </label>
         <button
@@ -41,7 +61,7 @@
           type="button"
           label="Confirmar lectura"
           icon="pi pi-check"
-          class="ml-auto"
+          class="pdf-ack-footer__btn ml-auto"
           severity="primary"
           [disabled]="!acknowledgementChecked || isAcknowledging"
           (click)="confirmAcknowledgement()"
