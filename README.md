@@ -9,8 +9,9 @@ Controlled ISO 9001 document management intranet with role-based approval workfl
 [![PWA](https://img.shields.io/badge/PWA-Installable-5A0FC8)](https://web.dev/progressive-web-apps/)
 [![Vercel](https://img.shields.io/badge/Vercel-HTTPS%20%2B%20HSTS-000000?logo=vercel&logoColor=white)](https://vercel.com)
 
-> **Live Demo:** [`https://your-deployment-url.vercel.app`](https://your-deployment-url.vercel.app) *(Authentication is enforced via Supabase Auth and role-scoped RLS; demo account access is available upon request.)*
-
+> **Live Demo:** sgc-iso9001 (https://sgc-iso9001-five.vercel.app))
+> 
+> **Demo Access:** This intranet uses role-based authentication (RBAC). Demo credentials are available upon request via LinkedIn or email.
 ---
 
 ## Overview & Problem Solved
