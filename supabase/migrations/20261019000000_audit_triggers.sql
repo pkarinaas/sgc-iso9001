@@ -29,6 +29,7 @@ EXECUTE FUNCTION public.iso_audit_update();
 
 -- 4. Replace the legacy timestamp trigger with audit tracking on documents
 DROP TRIGGER IF EXISTS set_timestamp ON public.documents;
+DROP TRIGGER IF EXISTS tr_documents_audit ON public.documents;
 CREATE TRIGGER tr_documents_audit
 BEFORE UPDATE ON public.documents
 FOR EACH ROW
