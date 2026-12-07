@@ -66,12 +66,14 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
 
   describe('createDocument', () => {
     it('should query max version, assign 0 if not found, and insert integer version into DB', async () => {
+      const insertSingleMock = vi.fn().mockResolvedValue({ data: { id: 10 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
       const mockQueryBuilder = {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [], error: null }),
-        insert: vi.fn().mockResolvedValue({ error: null }),
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
       };
       vi.spyOn(supabase, 'from').mockReturnValue(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>);
 
@@ -92,7 +94,7 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       });
 
       // Verify version query was executed for code
-      expect(mockQueryBuilder.select).toHaveBeenCalledWith('version');
+      expect(mockQueryBuilder.select).toHaveBeenCalledWith('id, version');
       expect(mockQueryBuilder.eq).toHaveBeenCalledWith('code', 'PE-03');
 
       // Verify file upload used v00
@@ -113,12 +115,14 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
     });
 
     it('should calculate max(version) + 1, format v02, and insert integer version when older version exists', async () => {
+      const insertSingleMock = vi.fn().mockResolvedValue({ data: { id: 11 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
       const mockQueryBuilder = {
         select: vi.fn().mockReturnThis(),
         eq: vi.fn().mockReturnThis(),
         order: vi.fn().mockReturnThis(),
         limit: vi.fn().mockResolvedValue({ data: [{ version: 1 }], error: null }),
-        insert: vi.fn().mockResolvedValue({ error: null }),
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
       };
       vi.spyOn(supabase, 'from').mockReturnValue(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>);
 
@@ -859,7 +863,7 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
           drive_synced_at: '2026-11-20T20:30:00Z',
         }),
       );
-      expect(service.documents()[1]).toEqual(sampleDocs[1]);
+      expect(service.documents()[1]).toEqual(expect.objectContaining(sampleDocs[1]));
     });
   });
 });

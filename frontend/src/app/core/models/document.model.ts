@@ -9,6 +9,31 @@ export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE' | 'D
 /** Allowed Google Drive synchronization states for an approved document. */
 export type DriveSyncStatus = 'PENDING' | 'SYNCED' | 'ERROR';
 
+/** Allowed hierarchical link classifications in `public.document_relations`. */
+export type DocumentRelationType = 'CHILD_DOCUMENT' | 'RECORD';
+
+/** Represents a row in the `public.document_relations` table. */
+export interface DocumentRelation {
+  id: string;
+  parent_document_id: number;
+  child_document_id: number;
+  relation_type: DocumentRelationType;
+  created_at: string;
+  created_by: string | null;
+}
+
+/** Lightweight child document projection hydrated inside `Document.child_documents`. */
+export interface RelatedDocumentSummary {
+  id: number;
+  code: string;
+  title: string;
+  version: number;
+  status: DocumentStatus;
+  file_url: string | null;
+  process_area: string | null;
+  relation_type: DocumentRelationType;
+}
+
 /** Subset of Google Drive backup tracking fields returned when polling sync status. */
 export interface DriveSyncSnapshot {
   drive_sync_status: DriveSyncStatus | null;
@@ -43,6 +68,10 @@ export interface Document {
   drive_sync_error?: string | null;
   /** ISO timestamp when the document PDF was last successfully backed up to Drive. */
   drive_synced_at?: string | null;
+  /** Child documents associated to this parent document via `public.document_relations`. */
+  child_documents?: RelatedDocumentSummary[];
+  /** Direct parent document IDs referencing this document as a child. */
+  parent_document_ids?: number[];
   created_at: string;
   updated_at: string;
 }

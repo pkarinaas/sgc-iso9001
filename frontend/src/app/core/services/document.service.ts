@@ -3,12 +3,72 @@ import { supabase } from '../supabase/supabase.client';
 import type {
   Document,
   DocumentAcknowledgement,
+  DocumentRelation,
+  DocumentRelationType,
   DocumentStatus,
   DriveSyncSnapshot,
   DriveSyncStatus,
+  RelatedDocumentSummary,
 } from '../models/document.model';
 import type { DashboardMetrics } from '../models/dashboard.model';
 import { PDFDocument, rgb, degrees, StandardFonts } from 'pdf-lib';
+
+const DOCUMENT_WITH_RELATIONS_SELECT = `
+  *,
+  outgoing_relations:document_relations!document_relations_parent_document_id_fkey(
+    relation_type,
+    child_document:documents!document_relations_child_document_id_fkey(
+      id,
+      code,
+      title,
+      version,
+      status,
+      file_url,
+      process_area
+    )
+  ),
+  incoming_relations:document_relations!document_relations_child_document_id_fkey(
+    parent_document_id
+  )
+`;
+
+interface RawOutgoingRelationRow {
+  relation_type?: DocumentRelationType | null;
+  child_document?: {
+    id?: number | string | null;
+    code?: string | null;
+    title?: string | null;
+    version?: number | null;
+    status?: DocumentStatus | null;
+    file_url?: string | null;
+    process_area?: string | null;
+  } | null;
+}
+
+interface RawIncomingRelationRow {
+  parent_document_id?: number | string | null;
+}
+
+type RawDocumentWithRelations = Document & {
+  outgoing_relations?: RawOutgoingRelationRow[] | null;
+  incoming_relations?: RawIncomingRelationRow[] | null;
+};
+
+interface RawVersionedOutgoingRow {
+  child_document_id?: number | string | null;
+  relation_type?: DocumentRelationType | null;
+}
+
+interface RawVersionedIncomingRow {
+  parent_document_id?: number | string | null;
+  relation_type?: DocumentRelationType | null;
+  parent_document?: { status?: DocumentStatus | string | null } | { status?: DocumentStatus | string | null }[] | null;
+}
+
+interface PostgrestErrorLike {
+  code?: string;
+  message?: string;
+}
 
 const WATERMARK_TIMEZONE = 'America/Argentina/Cordoba';
 const WATERMARK_ANGLE_DEGREES = 35;
@@ -417,14 +477,24 @@ export class DocumentService {
     return Number(data[0].version) + 1;
   }
 
+  /**
+   * Inserts a new controlled document in `public.documents` after uploading its PDF to Storage.
+   * When creating a subsequent version for an existing `code`, automatically inherits outgoing
+   * child links and active incoming parent links from the latest prior version row.
+   *
+   * @param file - The PDF File object selected by the user.
+   * @param metadata - Partial document metadata (title, code, process_area, optional version).
+   * @throws Error with localized Spanish details when Storage upload or DB insert fails.
+   */
   async createDocument(file: File, metadata: Partial<Document>): Promise<void> {
     const cleanCode = metadata.code?.trim() || null;
     let nextVersion = 0;
+    let previousDocumentId: number | null = null;
 
     if (cleanCode) {
       const { data: versionData } = await supabase
         .from('documents')
-        .select('version')
+        .select('id, version')
         .eq('code', cleanCode)
         .order('version', { ascending: false })
         .limit(1);
@@ -436,6 +506,7 @@ export class DocumentService {
         versionData[0].version !== undefined
       ) {
         nextVersion = Number(versionData[0].version) + 1;
+        previousDocumentId = this.toPositiveInt(versionData[0].id);
       }
     } else if (metadata.version !== undefined && metadata.version !== null) {
       nextVersion = Number(metadata.version);
@@ -464,13 +535,17 @@ export class DocumentService {
     const fileUrl = urlData.publicUrl;
 
     // Insert metadata into public.documents (creator_id is injected by DB default)
-    const { error: dbError } = await supabase.from('documents').insert({
-      title: metadata.title,
-      code: cleanCode,
-      version: nextVersion,
-      process_area: metadata.process_area ?? null,
-      file_url: fileUrl,
-    });
+    const { data: insertedDoc, error: dbError } = await supabase
+      .from('documents')
+      .insert({
+        title: metadata.title,
+        code: cleanCode,
+        version: nextVersion,
+        process_area: metadata.process_area ?? null,
+        file_url: fileUrl,
+      })
+      .select('id')
+      .single();
 
     if (dbError) {
       // Remove uploaded file to avoid orphaned storage objects
@@ -479,13 +554,360 @@ export class DocumentService {
         `Error al registrar el documento: ${this.translateDatabaseError(dbError.message)}`,
       );
     }
+
+    const newDocumentId = this.toPositiveInt((insertedDoc as { id?: unknown } | null)?.id);
+    if (
+      previousDocumentId !== null &&
+      newDocumentId !== null &&
+      previousDocumentId !== newDocumentId
+    ) {
+      try {
+        await this.inheritDocumentRelations(previousDocumentId, newDocumentId);
+      } catch (inheritError) {
+        console.error('Error inheriting document relations on new version:', inheritError);
+      }
+    }
+  }
+
+  // Hierarchical relation management & cycle validation methods
+
+  /**
+   * Associates a parent controlled document with a child document in `public.document_relations`.
+   *
+   * @param parentId - Positive integer ID of the parent document.
+   * @param childId - Positive integer ID of the child document.
+   * @param relationType - Link classification (`'CHILD_DOCUMENT'` or `'RECORD'`).
+   * @returns The persisted `DocumentRelation` record.
+   * @throws Error with localized Spanish copy on invalid IDs, self-reference, duplicate pair, cycle, or RLS failure.
+   */
+  async addDocumentRelation(
+    parentId: number,
+    childId: number,
+    relationType: DocumentRelationType = 'CHILD_DOCUMENT',
+  ): Promise<DocumentRelation> {
+    const validParentId = this.requirePositiveInt(parentId, 'El documento padre no es válido.');
+    const validChildId = this.requirePositiveInt(childId, 'El documento hijo no es válido.');
+
+    if (validParentId === validChildId) {
+      throw new Error('Un documento no puede asociarse consigo mismo.');
+    }
+
+    const { data, error } = await supabase
+      .from('document_relations')
+      .insert({
+        parent_document_id: validParentId,
+        child_document_id: validChildId,
+        relation_type: relationType,
+      })
+      .select('*')
+      .single();
+
+    if (error || !data) {
+      throw new Error(
+        error
+          ? this.translateRelationError(error)
+          : 'No se pudo registrar la asociación documental.',
+      );
+    }
+
+    return data as DocumentRelation;
+  }
+
+  /**
+   * Removes an existing directed link between `parentId` and `childId` from `public.document_relations`.
+   *
+   * @param parentId - Positive integer ID of the parent document.
+   * @param childId - Positive integer ID of the child document.
+   * @throws Error with localized Spanish details if validation or deletion fails.
+   */
+  async removeDocumentRelation(parentId: number, childId: number): Promise<void> {
+    const validParentId = this.requirePositiveInt(parentId, 'El documento padre no es válido.');
+    const validChildId = this.requirePositiveInt(childId, 'El documento hijo no es válido.');
+
+    const { error } = await supabase
+      .from('document_relations')
+      .delete()
+      .eq('parent_document_id', validParentId)
+      .eq('child_document_id', validChildId);
+
+    if (error) {
+      throw new Error(this.translateRelationError(error));
+    }
+  }
+
+  /**
+   * Synchronizes all outgoing relations of `parentId` for a given `relationType` to match
+   * `desiredChildIds`, computing the exact add/remove delta and executing batched writes.
+   *
+   * @param parentId - Positive integer ID of the parent document.
+   * @param desiredChildIds - Target list of child document IDs.
+   * @param relationType - Link classification to synchronize (defaults to `'CHILD_DOCUMENT'`).
+   * @returns Lists of added and removed child document IDs.
+   * @throws Error with localized Spanish details on self-reference, invalid IDs, cycle violation, or RLS failure.
+   */
+  async syncDocumentRelations(
+    parentId: number,
+    desiredChildIds: number[],
+    relationType: DocumentRelationType = 'CHILD_DOCUMENT',
+  ): Promise<{ added: number[]; removed: number[] }> {
+    const validParentId = this.requirePositiveInt(parentId, 'El documento padre no es válido.');
+
+    const desiredSet = new Set<number>();
+    for (const rawId of desiredChildIds) {
+      const validChildId = this.requirePositiveInt(rawId, 'Uno de los documentos hijos no es válido.');
+      if (validChildId === validParentId) {
+        throw new Error('Un documento no puede asociarse consigo mismo.');
+      }
+      desiredSet.add(validChildId);
+    }
+
+    const { data: existingRows, error: fetchError } = await supabase
+      .from('document_relations')
+      .select('child_document_id')
+      .eq('parent_document_id', validParentId)
+      .eq('relation_type', relationType);
+
+    if (fetchError) {
+      throw new Error(this.translateRelationError(fetchError));
+    }
+
+    const currentSet = new Set<number>();
+    for (const row of (existingRows ?? []) as { child_document_id?: unknown }[]) {
+      const existingChildId = this.toPositiveInt(row.child_document_id);
+      if (existingChildId !== null) {
+        currentSet.add(existingChildId);
+      }
+    }
+
+    const toRemove = Array.from(currentSet).filter((id) => !desiredSet.has(id));
+    const toAdd = Array.from(desiredSet).filter((id) => !currentSet.has(id));
+
+    if (toRemove.length > 0) {
+      const { error: deleteError } = await supabase
+        .from('document_relations')
+        .delete()
+        .eq('parent_document_id', validParentId)
+        .eq('relation_type', relationType)
+        .in('child_document_id', toRemove);
+
+      if (deleteError) {
+        throw new Error(this.translateRelationError(deleteError));
+      }
+    }
+
+    if (toAdd.length > 0) {
+      const insertPayload = toAdd.map((childId) => ({
+        parent_document_id: validParentId,
+        child_document_id: childId,
+        relation_type: relationType,
+      }));
+
+      const { error: insertError } = await supabase
+        .from('document_relations')
+        .insert(insertPayload);
+
+      if (insertError) {
+        throw new Error(this.translateRelationError(insertError));
+      }
+    }
+
+    return { added: toAdd, removed: toRemove };
+  }
+
+  /**
+   * Pure client-side cycle detector walking the ancestor graph of `parentId` over hydrated
+   * `allDocuments` to prevent circular selections (`A -> B -> C -> A`) before submission.
+   * The PostgreSQL `tr_document_relations_prevent_cycles` trigger remains the authoritative guard.
+   *
+   * @param parentId - Candidate parent document ID.
+   * @param candidateChildId - Candidate child document ID.
+   * @param allDocuments - Hydrated document collection containing `parent_document_ids` and `child_documents`.
+   * @returns `true` if linking `parentId -> candidateChildId` would create a self-reference or cycle.
+   */
+  wouldCreateCycle(parentId: number, candidateChildId: number, allDocuments: Document[]): boolean {
+    const validParentId = this.toPositiveInt(parentId);
+    const validCandidateId = this.toPositiveInt(candidateChildId);
+    if (validParentId === null || validCandidateId === null) {
+      return true;
+    }
+
+    if (validParentId === validCandidateId) {
+      return true;
+    }
+
+    const parentsByChild = new Map<number, Set<number>>();
+    const registerEdge = (edgeParentId: number, edgeChildId: number): void => {
+      if (edgeParentId === edgeChildId) {
+        return;
+      }
+      let parentSet = parentsByChild.get(edgeChildId);
+      if (!parentSet) {
+        parentSet = new Set<number>();
+        parentsByChild.set(edgeChildId, parentSet);
+      }
+      parentSet.add(edgeParentId);
+    };
+
+    for (const doc of allDocuments) {
+      const docId = this.toPositiveInt(doc.id);
+      if (docId === null) {
+        continue;
+      }
+
+      for (const rawParentId of doc.parent_document_ids ?? []) {
+        const edgeParentId = this.toPositiveInt(rawParentId);
+        if (edgeParentId !== null) {
+          registerEdge(edgeParentId, docId);
+        }
+      }
+
+      for (const child of doc.child_documents ?? []) {
+        const edgeChildId = this.toPositiveInt(child.id);
+        if (edgeChildId !== null) {
+          registerEdge(docId, edgeChildId);
+        }
+      }
+    }
+
+    const visited = new Set<number>([validParentId]);
+    const queue: number[] = [validParentId];
+
+    while (queue.length > 0) {
+      const currentId = queue.shift();
+      if (currentId === undefined) {
+        continue;
+      }
+
+      const directParents = parentsByChild.get(currentId);
+      if (!directParents) {
+        continue;
+      }
+
+      for (const ancestorId of directParents) {
+        if (ancestorId === validCandidateId) {
+          return true;
+        }
+        if (!visited.has(ancestorId)) {
+          visited.add(ancestorId);
+          queue.push(ancestorId);
+        }
+      }
+    }
+
+    return false;
+  }
+
+  /**
+   * Automatically inherits outgoing and active incoming hierarchical relations when creating
+   * a new document version (`previousDocumentId` -> `newDocumentId`):
+   * - Outgoing (`parent = previousDocumentId`): clones all child links to `newDocumentId`.
+   * - Incoming (`child = previousDocumentId`): clones parent links only when the parent document
+   *   is neither `'OBSOLETE'` nor `'DISCONTINUED'`, preserving historical obsolete parent snapshots.
+   *
+   * @param previousDocumentId - Row ID of the previous document version.
+   * @param newDocumentId - Row ID of the newly inserted document version.
+   * @returns Number of inherited relation rows inserted.
+   */
+  async inheritDocumentRelations(
+    previousDocumentId: number,
+    newDocumentId: number,
+  ): Promise<number> {
+    const validPreviousId = this.toPositiveInt(previousDocumentId);
+    const validNewId = this.toPositiveInt(newDocumentId);
+    if (validPreviousId === null || validNewId === null || validPreviousId === validNewId) {
+      return 0;
+    }
+
+    const [outgoingRes, incomingRes] = await Promise.all([
+      supabase
+        .from('document_relations')
+        .select('child_document_id, relation_type')
+        .eq('parent_document_id', validPreviousId),
+      supabase
+        .from('document_relations')
+        .select(
+          'parent_document_id, relation_type, parent_document:documents!document_relations_parent_document_id_fkey(status)',
+        )
+        .eq('child_document_id', validPreviousId),
+    ]);
+
+    if (outgoingRes.error) {
+      throw new Error(this.translateRelationError(outgoingRes.error));
+    }
+    if (incomingRes.error) {
+      throw new Error(this.translateRelationError(incomingRes.error));
+    }
+
+    const deduplicatedPairs = new Map<
+      string,
+      { parent_document_id: number; child_document_id: number; relation_type: DocumentRelationType }
+    >();
+
+    for (const row of (outgoingRes.data ?? []) as RawVersionedOutgoingRow[]) {
+      const childId = this.toPositiveInt(row.child_document_id);
+      if (childId === null || childId === validNewId) {
+        continue;
+      }
+      const relationType: DocumentRelationType =
+        row.relation_type === 'RECORD' ? 'RECORD' : 'CHILD_DOCUMENT';
+      const pairKey = `${validNewId}:${childId}`;
+      if (!deduplicatedPairs.has(pairKey)) {
+        deduplicatedPairs.set(pairKey, {
+          parent_document_id: validNewId,
+          child_document_id: childId,
+          relation_type: relationType,
+        });
+      }
+    }
+
+    for (const row of (incomingRes.data ?? []) as RawVersionedIncomingRow[]) {
+      const parentId = this.toPositiveInt(row.parent_document_id);
+      if (parentId === null || parentId === validNewId) {
+        continue;
+      }
+
+      const parentRecord = Array.isArray(row.parent_document)
+        ? row.parent_document[0]
+        : row.parent_document;
+      const parentStatus = parentRecord?.status?.toString().trim().toUpperCase() ?? '';
+      if (parentStatus === 'OBSOLETE' || parentStatus === 'DISCONTINUED') {
+        continue;
+      }
+
+      const relationType: DocumentRelationType =
+        row.relation_type === 'RECORD' ? 'RECORD' : 'CHILD_DOCUMENT';
+      const pairKey = `${parentId}:${validNewId}`;
+      if (!deduplicatedPairs.has(pairKey)) {
+        deduplicatedPairs.set(pairKey, {
+          parent_document_id: parentId,
+          child_document_id: validNewId,
+          relation_type: relationType,
+        });
+      }
+    }
+
+    const rowsToInsert = Array.from(deduplicatedPairs.values());
+    if (rowsToInsert.length === 0) {
+      return 0;
+    }
+
+    const { error: insertError } = await supabase
+      .from('document_relations')
+      .insert(rowsToInsert);
+
+    if (insertError) {
+      throw new Error(this.translateRelationError(insertError));
+    }
+
+    return rowsToInsert.length;
   }
 
   // Data-loading methods
 
   /**
-   * Fetches all documents from `public.documents` ordered by `updated_at`
-   * descending so the most recently modified documents appear first.
+   * Fetches all documents from `public.documents` along with their outgoing `child_documents`
+   * and incoming `parent_document_ids` in a single embedded PostgREST query (zero N+1 queries),
+   * ordered by `updated_at` descending.
    */
   async loadDocuments(): Promise<void> {
     this._loading.set(true);
@@ -493,7 +915,7 @@ export class DocumentService {
 
     const { data, error } = await supabase
       .from('documents')
-      .select('*')
+      .select(DOCUMENT_WITH_RELATIONS_SELECT)
       .order('updated_at', { ascending: false });
 
     if (error) {
@@ -501,10 +923,87 @@ export class DocumentService {
         `Error al cargar los documentos: ${this.translateDatabaseError(error.message)}`,
       );
     } else {
-      this._documents.set((data as Document[]) ?? []);
+      const rawDocs = (data as unknown as RawDocumentWithRelations[]) ?? [];
+      this._documents.set(rawDocs.map((row) => this.mapDocumentWithRelations(row)));
     }
 
     this._loading.set(false);
+  }
+
+  private mapDocumentWithRelations(row: RawDocumentWithRelations): Document {
+    const {
+      outgoing_relations: rawOutgoing,
+      incoming_relations: rawIncoming,
+      ...baseDocument
+    } = row;
+
+    const childMap = new Map<number, RelatedDocumentSummary>();
+    for (const rel of rawOutgoing ?? []) {
+      const child = rel?.child_document;
+      const childId = this.toPositiveInt(child?.id);
+      if (child === null || child === undefined || childId === null || childMap.has(childId)) {
+        continue;
+      }
+
+      const relationType: DocumentRelationType =
+        rel.relation_type === 'RECORD' ? 'RECORD' : 'CHILD_DOCUMENT';
+
+      childMap.set(childId, {
+        id: childId,
+        code: child.code ?? '',
+        title: child.title ?? '',
+        version: Number(child.version ?? 0),
+        status: (child.status ?? 'DRAFT') as DocumentStatus,
+        file_url: child.file_url ?? null,
+        process_area: child.process_area ?? null,
+        relation_type: relationType,
+      });
+    }
+
+    const childDocuments = Array.from(childMap.values()).sort((a, b) => {
+      const codeComparison = (a.code ?? '').localeCompare(b.code ?? '', 'es', {
+        numeric: true,
+        sensitivity: 'base',
+      });
+      if (codeComparison !== 0) {
+        return codeComparison;
+      }
+      const versionComparison = b.version - a.version;
+      if (versionComparison !== 0) {
+        return versionComparison;
+      }
+      return a.id - b.id;
+    });
+
+    const parentIdSet = new Set<number>();
+    for (const rel of rawIncoming ?? []) {
+      const parentId = this.toPositiveInt(rel?.parent_document_id);
+      if (parentId !== null) {
+        parentIdSet.add(parentId);
+      }
+    }
+
+    return {
+      ...baseDocument,
+      child_documents: childDocuments,
+      parent_document_ids: Array.from(parentIdSet).sort((a, b) => a - b),
+    };
+  }
+
+  private toPositiveInt(value: unknown): number | null {
+    const parsed = typeof value === 'number' ? value : Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) {
+      return null;
+    }
+    return parsed;
+  }
+
+  private requirePositiveInt(value: unknown, errorMessage: string): number {
+    const parsed = this.toPositiveInt(value);
+    if (parsed === null) {
+      throw new Error(errorMessage);
+    }
+    return parsed;
   }
 
   // Storage & file access methods
@@ -702,6 +1201,55 @@ export class DocumentService {
       return 'Tu sesión ha expirado. Por favor, inicia sesión nuevamente.';
     }
     return message;
+  }
+
+  /**
+   * Translates hierarchical relation PostgreSQL / PostgREST errors into Spanish UI messages.
+   */
+  private translateRelationError(error: PostgrestErrorLike): string {
+    const code = error.code?.trim() ?? '';
+    const message = error.message ?? '';
+    const lower = message.toLowerCase();
+
+    if (
+      code === '23505' ||
+      lower.includes('uq_document_relations_pair') ||
+      lower.includes('duplicate key')
+    ) {
+      return 'Esta asociación entre los documentos ya existe.';
+    }
+
+    if (
+      code === '23514' ||
+      lower.includes('chk_document_relations_no_self_ref') ||
+      lower.includes('reference itself')
+    ) {
+      if (lower.includes('circular') || lower.includes('cycle') || lower.includes('ancestor')) {
+        return 'No se puede crear la asociación porque generaría una referencia circular en la jerarquía documental.';
+      }
+      if (
+        lower.includes('chk_document_relations_no_self_ref') ||
+        lower.includes('reference itself')
+      ) {
+        return 'Un documento no puede asociarse consigo mismo.';
+      }
+      return 'La asociación documental solicitada viola una restricción de integridad.';
+    }
+
+    if (
+      code === '42501' ||
+      lower.includes('row-level security') ||
+      lower.includes('permission denied') ||
+      lower.includes('policy')
+    ) {
+      return 'No tienes permisos suficientes para administrar las relaciones de este documento.';
+    }
+
+    if (code === '23503' || lower.includes('foreign key')) {
+      return 'Alguno de los documentos seleccionados ya no existe en el repositorio.';
+    }
+
+    return this.translateDatabaseError(message);
   }
 
   /**
