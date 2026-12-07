@@ -80,6 +80,17 @@ export interface ProcessFilterOption {
   code: string | null;
 }
 
+export interface RelatedDocumentOption {
+  id: number;
+  code: string;
+  title: string;
+  version: number;
+  status: DocumentStatus;
+  versionLabel: string;
+  statusLabel: string;
+  chipLabel: string;
+}
+
 /**
  * DocumentListComponent displays a filterable, paginated table of controlled
  * documents sourced from `public.documents` via `DocumentService`.
@@ -168,17 +179,19 @@ export class DocumentListComponent implements OnInit {
   static readonly DRIVE_SYNC_POLL_MAX_ATTEMPTS = 15;
 
   /** Active per-document polling timers keyed by stringified document ID. */
-  private readonly activeDriveSyncPollers = new Map<
-    string,
-    ReturnType<typeof setTimeout> | null
-  >();
+  private readonly activeDriveSyncPollers = new Map<string, ReturnType<typeof setTimeout> | null>();
 
   /** Set to true once the component is destroyed so async callbacks exit safely. */
   private isDestroyed = false;
 
   constructor() {
+    const codeChangesSub = this.documentForm.controls.code.valueChanges.subscribe((rawCode) => {
+      this.syncUploadInheritedRelationsForCode(rawCode);
+    });
+
     this.destroyRef.onDestroy(() => {
       this.isDestroyed = true;
+      codeChangesSub.unsubscribe();
       this.clearAllDriveSyncPollers();
     });
   }
@@ -290,6 +303,18 @@ export class DocumentListComponent implements OnInit {
   /** Process code of the document currently opened in the edit modal. */
   private readonly editingDocumentProcess = signal<string | null>(null);
 
+  /** Reactive reference to the document currently opened in the edit modal. */
+  private readonly editingDocumentSignal = signal<Document | null>(null);
+
+  /** Child IDs pre-populated for the upload modal (preserved across status filters). */
+  private readonly uploadPreselectedChildIds = signal<number[]>([]);
+
+  /** Positive ID of the prior version matched by the upload modal's `code` field, if any. */
+  private matchedPreviousVersionId: number | null = null;
+
+  /** True once the user manually edits child associations in the upload modal. */
+  private hasManuallyEditedUploadRelations = false;
+
   /** Active processes available when uploading a new document. */
   readonly uploadProcessOptions = computed<Process[]>(() => this.processService.activeProcesses());
 
@@ -299,12 +324,26 @@ export class DocumentListComponent implements OnInit {
     return this.processService.getSelectableProcesses(currentCode ? [currentCode] : []);
   });
 
+  /** Candidate child documents available in the Upload / New Version modal. */
+  readonly uploadChildDocumentOptions = computed<RelatedDocumentOption[]>(() =>
+    this.buildChildDocumentOptions(null, this.uploadPreselectedChildIds()),
+  );
+
+  /** Candidate child documents available in the Edit Document modal (excluding self and cycles). */
+  readonly editChildDocumentOptions = computed<RelatedDocumentOption[]>(() => {
+    const editingDoc = this.editingDocumentSignal();
+    const editingId = editingDoc ? this.toPositiveInt(editingDoc.id) : null;
+    const linkedIds = this.normalizeChildIds((editingDoc?.child_documents ?? []).map((c) => c.id));
+    return this.buildChildDocumentOptions(editingId, linkedIds);
+  });
+
   // Reactive form for uploading new document
 
   readonly documentForm = this.fb.group({
     title: ['', [Validators.required]],
     code: [''],
     process_area: ['', [Validators.required]],
+    childDocumentIds: [[] as number[]],
     file: [null as File | null, [Validators.required, DocumentListComponent.fileSizeValidator]],
   });
 
@@ -314,6 +353,7 @@ export class DocumentListComponent implements OnInit {
     title: ['', [Validators.required]],
     code: [''],
     process_area: ['', [Validators.required]],
+    childDocumentIds: [[] as number[]],
   });
 
   /**
@@ -498,11 +538,7 @@ export class DocumentListComponent implements OnInit {
   }
 
   /** Handles changes to the process filter dropdown and ensures the dropdown closes. */
-  onProcessChange(
-    event: { value: string | null },
-    dt?: Table,
-    processSelect?: Select,
-  ): void {
+  onProcessChange(event: { value: string | null }, dt?: Table, processSelect?: Select): void {
     this.selectedProcess = event.value;
     (dt ?? this.documentsTable)?.filter(event.value, 'process_area', 'processEquals');
     (processSelect ?? this.processSelect)?.hide();
@@ -651,12 +687,12 @@ export class DocumentListComponent implements OnInit {
   exportExcel(): void {
     const docs = this.getDocumentsToExport();
     const data = docs.map((d) => ({
-      'Código': d.code || 'S/C',
-      'Título': d.title || '',
-      'Proceso': this.getProcessAreaLabel(d.process_area),
-      'Versión': this.formatVersion(d.version),
-      'Estado': this.getStatusLabel(d.status),
-      'Fecha': this.getFormattedDocumentDate(d),
+      Código: d.code || 'S/C',
+      Título: d.title || '',
+      Proceso: this.getProcessAreaLabel(d.process_area),
+      Versión: this.formatVersion(d.version),
+      Estado: this.getStatusLabel(d.status),
+      Fecha: this.getFormattedDocumentDate(d),
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(data);
@@ -830,10 +866,14 @@ export class DocumentListComponent implements OnInit {
    * Opens the upload document modal dialog after resetting the form.
    */
   openUploadDialog(): void {
+    this.matchedPreviousVersionId = null;
+    this.hasManuallyEditedUploadRelations = false;
+    this.uploadPreselectedChildIds.set([]);
     this.documentForm.reset({
       title: '',
       code: '',
       process_area: '',
+      childDocumentIds: [],
       file: null,
     });
     this.fileUpload?.clear();
@@ -848,6 +888,33 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
+   * Marks upload child associations as user-edited so subsequent `code` changes
+   * do not overwrite explicit selections.
+   */
+  onUploadChildDocumentsChange(): void {
+    this.hasManuallyEditedUploadRelations = true;
+  }
+
+  /**
+   * Resolves selected child document IDs to concise chip labels for `<p-select [multiple]="true">`.
+   */
+  getSelectedChildLabels(
+    selectedIds: readonly number[] | null | undefined,
+    options: readonly RelatedDocumentOption[],
+  ): string[] {
+    if (!Array.isArray(selectedIds) || selectedIds.length === 0) {
+      return [];
+    }
+    const labelById = new Map<number, string>();
+    for (const option of options) {
+      labelById.set(option.id, option.chipLabel);
+    }
+    return selectedIds
+      .map((id) => labelById.get(id) ?? String(id))
+      .filter((label) => label.length > 0);
+  }
+
+  /**
    * Captures the selected file from the PrimeNG FileUpload component
    * and assigns it to the `file` form control.
    *
@@ -855,9 +922,7 @@ export class DocumentListComponent implements OnInit {
    */
   onFileSelect(event: FileSelectionEvent | File | null | undefined): void {
     const file =
-      event instanceof File
-        ? event
-        : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
+      event instanceof File ? event : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
 
     if (file) {
       this.documentForm.patchValue({ file });
@@ -867,8 +932,9 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Handles document form submission: uploads the PDF to Storage and saves
-   * the metadata to the database via `DocumentService.createDocument()`.
+   * Handles document form submission: uploads the PDF to Storage, saves
+   * the metadata to the database via `DocumentService.createDocument()`,
+   * and synchronizes selected child document relations.
    *
    * On success, shows a toast notification, closes the modal, resets the form,
    * and refreshes the documents table.
@@ -880,15 +946,21 @@ export class DocumentListComponent implements OnInit {
       return;
     }
 
-    const { file, title, code, process_area } = this.documentForm.value;
+    const { file, title, code, process_area, childDocumentIds } = this.documentForm.value;
+    const selectedChildIds = this.normalizeChildIds(childDocumentIds);
+    const hadMatchedPreviousVersion = this.matchedPreviousVersionId !== null;
 
     this.isSubmitting = true;
     try {
-      await this.documentService.createDocument(file!, {
+      const newDocumentId = await this.documentService.createDocument(file!, {
         title: title!,
         code: code ?? '',
         process_area: process_area ?? '',
       });
+
+      if (newDocumentId !== null && (selectedChildIds.length > 0 || hadMatchedPreviousVersion)) {
+        await this.documentService.syncDocumentRelations(newDocumentId, selectedChildIds);
+      }
 
       this.messageService.add({
         severity: 'success',
@@ -898,7 +970,16 @@ export class DocumentListComponent implements OnInit {
       });
 
       this.isDialogVisible = false;
-      this.documentForm.reset({ title: '', code: '', process_area: '', file: null });
+      this.matchedPreviousVersionId = null;
+      this.hasManuallyEditedUploadRelations = false;
+      this.uploadPreselectedChildIds.set([]);
+      this.documentForm.reset({
+        title: '',
+        code: '',
+        process_area: '',
+        childDocumentIds: [],
+        file: null,
+      });
       this.fileUpload?.clear();
       await this.documentService.loadDocuments();
     } catch (error) {
@@ -926,12 +1007,20 @@ export class DocumentListComponent implements OnInit {
       return;
     }
     this.editingDocument = doc;
+    this.editingDocumentSignal.set(doc);
     this.editingDocumentProcess.set(doc.process_area ?? null);
-    this.editDocumentForm.reset();
+    const linkedChildIds = this.normalizeChildIds((doc.child_documents ?? []).map((c) => c.id));
+    this.editDocumentForm.reset({
+      title: '',
+      code: '',
+      process_area: '',
+      childDocumentIds: [],
+    });
     this.editDocumentForm.patchValue({
       title: doc.title,
       code: doc.code ?? '',
       process_area: doc.process_area ?? '',
+      childDocumentIds: linkedChildIds,
     });
     this.isEditModalVisible = true;
   }
@@ -942,12 +1031,18 @@ export class DocumentListComponent implements OnInit {
   closeEditDocumentModal(): void {
     this.isEditModalVisible = false;
     this.editingDocument = null;
+    this.editingDocumentSignal.set(null);
     this.editingDocumentProcess.set(null);
-    this.editDocumentForm.reset();
+    this.editDocumentForm.reset({
+      title: '',
+      code: '',
+      process_area: '',
+      childDocumentIds: [],
+    });
   }
 
   /**
-   * Submits the updated document metadata to Supabase via `DocumentService.updateDocument()`.
+   * Submits updated document metadata and synchronizes associated child document relations.
    */
   async saveEditDocument(): Promise<void> {
     if (this.editDocumentForm.invalid || this.isSubmittingEdit) {
@@ -959,7 +1054,9 @@ export class DocumentListComponent implements OnInit {
       return;
     }
 
-    const { title, code, process_area } = this.editDocumentForm.value;
+    const { title, code, process_area, childDocumentIds } = this.editDocumentForm.value;
+    const editingDocId = this.toPositiveInt(this.editingDocument.id);
+    const selectedChildIds = this.normalizeChildIds(childDocumentIds);
     this.isSubmittingEdit = true;
 
     try {
@@ -968,6 +1065,10 @@ export class DocumentListComponent implements OnInit {
         code: code ?? '',
         process_area: process_area ?? '',
       });
+
+      if (editingDocId !== null) {
+        await this.documentService.syncDocumentRelations(editingDocId, selectedChildIds);
+      }
 
       this.messageService.add({
         severity: 'success',
@@ -978,7 +1079,14 @@ export class DocumentListComponent implements OnInit {
 
       this.isEditModalVisible = false;
       this.editingDocument = null;
-      this.editDocumentForm.reset();
+      this.editingDocumentSignal.set(null);
+      this.editingDocumentProcess.set(null);
+      this.editDocumentForm.reset({
+        title: '',
+        code: '',
+        process_area: '',
+        childDocumentIds: [],
+      });
       await this.documentService.loadDocuments();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al actualizar el documento.';
@@ -1585,6 +1693,140 @@ export class DocumentListComponent implements OnInit {
         }
       },
     });
+  }
+
+  /**
+   * Pre-populates upload child relations from the latest prior version when `code` matches an existing document.
+   */
+  private syncUploadInheritedRelationsForCode(rawCode: string | null): void {
+    const cleanCode = (rawCode ?? '').trim();
+    if (!cleanCode) {
+      this.matchedPreviousVersionId = null;
+      if (!this.hasManuallyEditedUploadRelations) {
+        this.uploadPreselectedChildIds.set([]);
+        this.documentForm.controls.childDocumentIds.setValue([], { emitEvent: false });
+      }
+      return;
+    }
+
+    const matchingDocs = this.documentService
+      .documents()
+      .filter((doc) => (doc.code ?? '').trim() === cleanCode);
+
+    if (matchingDocs.length === 0) {
+      this.matchedPreviousVersionId = null;
+      if (!this.hasManuallyEditedUploadRelations) {
+        this.uploadPreselectedChildIds.set([]);
+        this.documentForm.controls.childDocumentIds.setValue([], { emitEvent: false });
+      }
+      return;
+    }
+
+    const [latestDoc] = [...matchingDocs].sort((a, b) => {
+      const versionDiff = Number(b.version) - Number(a.version);
+      if (versionDiff !== 0) {
+        return versionDiff;
+      }
+      return (this.toPositiveInt(b.id) ?? 0) - (this.toPositiveInt(a.id) ?? 0);
+    });
+
+    this.matchedPreviousVersionId = this.toPositiveInt(latestDoc.id);
+    if (!this.hasManuallyEditedUploadRelations) {
+      const inheritedIds = this.normalizeChildIds(
+        (latestDoc.child_documents ?? []).map((child) => child.id),
+      );
+      this.uploadPreselectedChildIds.set(inheritedIds);
+      this.documentForm.controls.childDocumentIds.setValue(inheritedIds, { emitEvent: false });
+    }
+  }
+
+  /**
+   * Filters and sorts selectable child document options, excluding obsolete/discontinued rows
+   * (unless already linked), the document itself, and any candidates that would create a cycle.
+   */
+  private buildChildDocumentOptions(
+    currentDocumentId: number | null,
+    preservedIds: number[],
+  ): RelatedDocumentOption[] {
+    const allDocuments = this.documentService.documents();
+    const preservedSet = new Set(preservedIds);
+
+    return allDocuments
+      .reduce<RelatedDocumentOption[]>((acc, doc) => {
+        const candidateId = this.toPositiveInt(doc.id);
+        if (candidateId === null) {
+          return acc;
+        }
+        if (currentDocumentId !== null && candidateId === currentDocumentId) {
+          return acc;
+        }
+        if (
+          (doc.status === 'OBSOLETE' || doc.status === 'DISCONTINUED') &&
+          !preservedSet.has(candidateId)
+        ) {
+          return acc;
+        }
+        if (
+          currentDocumentId !== null &&
+          this.documentService.wouldCreateCycle(currentDocumentId, candidateId, allDocuments)
+        ) {
+          return acc;
+        }
+
+        const code = (doc.code ?? '').trim();
+        const numericVersion = Number(doc.version);
+        acc.push({
+          id: candidateId,
+          code,
+          title: doc.title,
+          version: Number.isFinite(numericVersion) ? numericVersion : 0,
+          status: doc.status,
+          versionLabel: this.formatVersion(doc.version),
+          statusLabel: this.getStatusLabel(doc.status),
+          chipLabel: code || doc.title,
+        });
+        return acc;
+      }, [])
+      .sort((a, b) => {
+        const codeDiff = a.code.localeCompare(b.code, 'es', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (codeDiff !== 0) {
+          return codeDiff;
+        }
+        if (b.version !== a.version) {
+          return b.version - a.version;
+        }
+        return a.id - b.id;
+      });
+  }
+
+  /**
+   * Converts an unknown ID value into a positive integer, or returns `null`.
+   */
+  private toPositiveInt(value: unknown): number | null {
+    const parsed = typeof value === 'number' ? value : Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  /**
+   * Deduplicates and filters a form array of IDs to valid positive integers.
+   */
+  private normalizeChildIds(ids: unknown): number[] {
+    if (!Array.isArray(ids)) {
+      return [];
+    }
+    const seen = new Set<number>();
+    const result: number[] = [];
+    for (const rawId of ids) {
+      const id = this.toPositiveInt(rawId);
+      if (id !== null && !seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+    return result;
   }
 
   /**

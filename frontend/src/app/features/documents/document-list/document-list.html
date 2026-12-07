@@ -492,6 +492,93 @@
       }
     </div>
 
+    <!-- Child documents association (optional) -->
+    <div class="doc-form-field">
+      <label for="select-doc-children" class="doc-form-label"> Documentos asociados </label>
+      <p-select
+        inputId="select-doc-children"
+        formControlName="childDocumentIds"
+        [options]="uploadChildDocumentOptions()"
+        optionLabel="chipLabel"
+        optionValue="id"
+        [multiple]="true"
+        [checkmark]="true"
+        [filter]="true"
+        filterBy="code,title"
+        [showClear]="true"
+        appendTo="body"
+        placeholder="Buscar por código o título..."
+        emptyFilterMessage="No se encontraron documentos coincidentes"
+        emptyMessage="No hay documentos disponibles para asociar"
+        class="w-full doc-form-select"
+        [panelStyle]="{ 'max-width': 'min(480px, 92vw)' }"
+        (onChange)="onUploadChildDocumentsChange()"
+      >
+        <ng-template #selectedItem>
+          @let selectedLabels =
+            getSelectedChildLabels(
+              documentForm.controls.childDocumentIds.value,
+              uploadChildDocumentOptions()
+            );
+          @if (selectedLabels.length <= 3) {
+            <span
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
+                overflow: hidden;
+                min-width: 0;
+              "
+            >
+              @for (label of selectedLabels; track label) {
+                <span
+                  style="
+                    background: #f1f5f9;
+                    color: #1e293b;
+                    border-radius: 9999px;
+                    padding: 0.05rem 0.45rem;
+                    font-size: 0.75rem;
+                    font-weight: 500;
+                    white-space: nowrap;
+                  "
+                  >{{ label }}</span
+                >
+              }
+            </span>
+          } @else {
+            <span>{{ selectedLabels.length }} documentos seleccionados</span>
+          }
+        </ng-template>
+        <ng-template #item let-option>
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 0.45rem;
+              min-width: 0;
+              font-size: 0.84rem;
+            "
+          >
+            <span style="font-weight: 600; color: #1e293b; flex-shrink: 0">{{
+              option.code || 'S/C'
+            }}</span>
+            <span style="color: #94a3b8; flex-shrink: 0">—</span>
+            <span
+              style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155"
+              >{{ option.title }}</span
+            >
+            <span style="font-size: 0.75rem; color: #64748b; flex-shrink: 0">
+              ({{ option.versionLabel }} · {{ option.statusLabel }})
+            </span>
+          </div>
+        </ng-template>
+      </p-select>
+      <small style="font-size: 0.75rem; color: #64748b; line-height: 1.35">
+        Opcional. Vincula instructivos u otros documentos dependientes. Se excluyen obsoletos,
+        discontinuados y referencias circulares.
+      </small>
+    </div>
+
     <!-- Upload component -->
     <div class="doc-form-field">
       <label for="input-doc-file" class="doc-form-label">
@@ -616,6 +703,92 @@
       ) {
         <small class="doc-form-error">El proceso es obligatorio.</small>
       }
+    </div>
+
+    <!-- Child documents association (optional) -->
+    <div class="doc-form-field">
+      <label for="select-edit-doc-children" class="doc-form-label"> Documentos asociados </label>
+      <p-select
+        inputId="select-edit-doc-children"
+        formControlName="childDocumentIds"
+        [options]="editChildDocumentOptions()"
+        optionLabel="chipLabel"
+        optionValue="id"
+        [multiple]="true"
+        [checkmark]="true"
+        [filter]="true"
+        filterBy="code,title"
+        [showClear]="true"
+        appendTo="body"
+        placeholder="Buscar por código o título..."
+        emptyFilterMessage="No se encontraron documentos coincidentes"
+        emptyMessage="No hay documentos disponibles para asociar"
+        class="w-full doc-form-select"
+        [panelStyle]="{ 'max-width': 'min(480px, 92vw)' }"
+      >
+        <ng-template #selectedItem>
+          @let selectedLabels =
+            getSelectedChildLabels(
+              editDocumentForm.controls.childDocumentIds.value,
+              editChildDocumentOptions()
+            );
+          @if (selectedLabels.length <= 3) {
+            <span
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
+                overflow: hidden;
+                min-width: 0;
+              "
+            >
+              @for (label of selectedLabels; track label) {
+                <span
+                  style="
+                    background: #f1f5f9;
+                    color: #1e293b;
+                    border-radius: 9999px;
+                    padding: 0.05rem 0.45rem;
+                    font-size: 0.75rem;
+                    font-weight: 500;
+                    white-space: nowrap;
+                  "
+                  >{{ label }}</span
+                >
+              }
+            </span>
+          } @else {
+            <span>{{ selectedLabels.length }} documentos seleccionados</span>
+          }
+        </ng-template>
+        <ng-template #item let-option>
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 0.45rem;
+              min-width: 0;
+              font-size: 0.84rem;
+            "
+          >
+            <span style="font-weight: 600; color: #1e293b; flex-shrink: 0">{{
+              option.code || 'S/C'
+            }}</span>
+            <span style="color: #94a3b8; flex-shrink: 0">—</span>
+            <span
+              style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155"
+              >{{ option.title }}</span
+            >
+            <span style="font-size: 0.75rem; color: #64748b; flex-shrink: 0">
+              ({{ option.versionLabel }} · {{ option.statusLabel }})
+            </span>
+          </div>
+        </ng-template>
+      </p-select>
+      <small style="font-size: 0.75rem; color: #64748b; line-height: 1.35">
+        Opcional. Vincula instructivos u otros documentos dependientes. Se excluyen obsoletos,
+        discontinuados y referencias circulares.
+      </small>
     </div>
 
     <!-- Dialog footer with Cancel and Save buttons -->

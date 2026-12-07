@@ -74,10 +74,12 @@ describe('DocumentListComponent', () => {
     loading: signal<boolean>(false),
     error: signal<string | null>(null),
     loadDocuments: vi.fn().mockResolvedValue(undefined),
-    createDocument: vi.fn().mockResolvedValue(undefined),
+    createDocument: vi.fn().mockResolvedValue(null),
     updateDocument: vi.fn().mockResolvedValue(undefined),
     deleteDocument: vi.fn().mockResolvedValue(undefined),
     updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+    syncDocumentRelations: vi.fn().mockResolvedValue({ added: [], removed: [] }),
+    wouldCreateCycle: vi.fn().mockReturnValue(false),
     retryDriveSync: vi.fn().mockResolvedValue(undefined),
     getDriveSyncStatus: vi.fn().mockResolvedValue(null),
     updateLocalDriveSyncState: vi.fn(),
@@ -1374,6 +1376,7 @@ describe('DocumentListComponent', () => {
           title: docWithArea.title,
           code: docWithArea.code,
           process_area: 'quimica_clinica',
+          childDocumentIds: [],
         });
       });
 

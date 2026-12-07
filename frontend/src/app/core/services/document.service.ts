@@ -484,9 +484,10 @@ export class DocumentService {
    *
    * @param file - The PDF File object selected by the user.
    * @param metadata - Partial document metadata (title, code, process_area, optional version).
+   * @returns The newly inserted document's positive integer ID, or `null` if unavailable.
    * @throws Error with localized Spanish details when Storage upload or DB insert fails.
    */
-  async createDocument(file: File, metadata: Partial<Document>): Promise<void> {
+  async createDocument(file: File, metadata: Partial<Document>): Promise<number | null> {
     const cleanCode = metadata.code?.trim() || null;
     let nextVersion = 0;
     let previousDocumentId: number | null = null;
@@ -567,6 +568,8 @@ export class DocumentService {
         console.error('Error inheriting document relations on new version:', inheritError);
       }
     }
+
+    return newDocumentId;
   }
 
   // Hierarchical relation management & cycle validation methods
