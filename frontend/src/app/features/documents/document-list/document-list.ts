@@ -424,15 +424,21 @@ export class DocumentListComponent implements OnInit {
 
   private readonly _displayedDocuments = computed(() => {
     const all = this.documentService.documents();
-    const status = this._selectedStatus();
+    const readerOnly = this.isReaderOnly();
+    const status = readerOnly ? null : this._selectedStatus();
     const selectedProcess = this._selectedProcess()?.trim().toLowerCase() ?? null;
 
     return all.filter((doc) => {
-      if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+      if (readerOnly && doc.status !== 'APPROVED') {
         return false;
       }
-      if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
-        return false;
+      if (!readerOnly) {
+        if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+          return false;
+        }
+        if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
+          return false;
+        }
       }
       if (selectedProcess) {
         return (doc.process_area ?? '').trim().toLowerCase() === selectedProcess;
@@ -519,6 +525,9 @@ export class DocumentListComponent implements OnInit {
     } else {
       const legacyRole = await this.authService.getUserRole();
       this.currentUserRoles = legacyRole ? [legacyRole] : [];
+    }
+    if (this.isReaderOnly()) {
+      this.selectedStatus = null;
     }
     await Promise.all([
       this.documentService.loadDocuments(),
@@ -772,9 +781,18 @@ export class DocumentListComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
+  /** Returns child documents visible to the active user (APPROVED only for READER-only users). */
+  getVisibleChildDocuments(doc: Document): RelatedDocumentSummary[] {
+    const children = doc.child_documents ?? [];
+    if (this.isReaderOnly()) {
+      return children.filter((child) => child.status === 'APPROVED');
+    }
+    return children;
+  }
+
   /** Returns the number of child documents linked to a parent document row. */
   getChildCount(doc: Document): number {
-    return doc.child_documents?.length ?? 0;
+    return this.getVisibleChildDocuments(doc).length;
   }
 
   /** Builds a localized Spanish tooltip and ARIA label for row expansion toggles. */
@@ -1319,6 +1337,19 @@ export class DocumentListComponent implements OnInit {
   ): boolean {
     const roles = this.resolveRoles(role);
     return allowedRoles.some((allowed) => roles.includes(allowed));
+  }
+
+  /**
+   * Returns `true` when roles are loaded and the user holds `READER` without any
+   * elevated management/workflow role (`ADMIN`, `EDITOR`, `REVIEWER`, `APPROVER`).
+   */
+  isReaderOnly(role?: string | readonly string[]): boolean {
+    const roles = this.resolveRoles(role);
+    return (
+      roles.length > 0 &&
+      roles.includes('READER') &&
+      !this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], roles)
+    );
   }
 
   /**

@@ -113,21 +113,23 @@
             appendTo="body"
           />
 
-          <!-- Status filter -->
-          <p-select
-            #statusSelect
-            id="select-doc-status-filter"
-            size="small"
-            [options]="statusOptions"
-            [(ngModel)]="selectedStatus"
-            (onChange)="onStatusChange($event, dt, statusSelect)"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="Filtrar por estado"
-            [showClear]="true"
-            class="doc-list-filters__select"
-            appendTo="body"
-          />
+          <!-- Status filter (hidden for READER-only users since only APPROVED documents are visible) -->
+          @if (!isReaderOnly()) {
+            <p-select
+              #statusSelect
+              id="select-doc-status-filter"
+              size="small"
+              [options]="statusOptions"
+              [(ngModel)]="selectedStatus"
+              (onChange)="onStatusChange($event, dt, statusSelect)"
+              optionLabel="label"
+              optionValue="value"
+              placeholder="Filtrar por estado"
+              [showClear]="true"
+              class="doc-list-filters__select"
+              appendTo="body"
+            />
+          }
 
           <!-- Date range filter: Desde -->
           <p-datepicker
@@ -444,7 +446,7 @@
         <tr>
           <td colspan="8" style="padding: 0.5rem 0.75rem; background: transparent">
             <app-related-documents-subtable
-              [children]="doc.child_documents ?? []"
+              [children]="getVisibleChildDocuments(doc)"
               [loadingPdfId]="loadingPdfId"
               [isLoadingPdf]="isLoadingPdf"
               (openPdf)="openRelatedDocumentPdf($event)"
