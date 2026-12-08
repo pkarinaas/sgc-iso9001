@@ -51,6 +51,10 @@ import { DocumentService } from '../../../core/services/document.service';
 import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
 import { RelatedDocumentsSubtableComponent } from './related-documents-subtable.component';
+import {
+  buildPdfTreeRows,
+  formatAssociatedDocumentCodes,
+} from './document-export.utils';
 import type {
   Document,
   DocumentStatus,
@@ -388,6 +392,7 @@ export class DocumentListComponent implements OnInit {
 
   set selectedStatus(value: DocumentStatus | null) {
     this._selectedStatus.set(value);
+    this.pruneExpandedRows();
   }
 
   private readonly _selectedProcess = signal<string | null>(null);
@@ -644,12 +649,15 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Exports the currently displayed document list into a PDF document using jsPDF and jspdf-autotable.
+   * Exports the currently displayed document list into a tree-structured PDF document
+   * using jsPDF and jspdf-autotable, nesting associated child documents under their root parent.
    */
   exportPdf(): void {
     const docs = this.getDocumentsToExport();
     const doc = new jsPDF();
     const activeProcess = this.selectedProcess?.trim() || null;
+    const readerOnly = this.isReaderOnly();
+    const treeRows = buildPdfTreeRows(docs, { readerOnly });
 
     // Header title and metadata
     doc.setFontSize(16);
@@ -665,21 +673,34 @@ export class DocumentListComponent implements OnInit {
     }
 
     const head = [['Código', 'Título', 'Proceso', 'Versión', 'Estado', 'Fecha']];
-    const body = docs.map((d) => [
-      d.code || 'S/C',
-      d.title || '',
-      this.getProcessAreaLabel(d.process_area),
-      this.formatVersion(d.version),
-      this.getStatusLabel(d.status),
-      this.getFormattedDocumentDate(d),
-    ]);
+    const body = treeRows.map((row) =>
+      row.isChild
+        ? [
+            `- ${row.code || 'S/C'}`,
+            row.title || '',
+            row.processArea?.trim() ? this.getProcessAreaLabel(row.processArea) : '-',
+            this.formatVersion(row.version),
+            this.getStatusLabel(row.status),
+            this.getFormattedDocumentDate(row.dateSource),
+          ]
+        : [
+            row.code || 'S/C',
+            row.title || '',
+            this.getProcessAreaLabel(row.processArea),
+            this.formatVersion(row.version),
+            this.getStatusLabel(row.status),
+            this.getFormattedDocumentDate(row.dateSource),
+          ],
+    );
 
     autoTable(doc, {
       head,
       body,
       startY: activeProcess ? 40 : 35,
+      rowPageBreak: 'avoid',
       styles: {
-        fontSize: 8,
+        fontSize: 9,
+        textColor: [30, 41, 59],
         cellPadding: 3,
         overflow: 'linebreak',
       },
@@ -689,7 +710,45 @@ export class DocumentListComponent implements OnInit {
         fontStyle: 'bold',
       },
       alternateRowStyles: {
-        fillColor: [248, 250, 252],
+        fillColor: [255, 255, 255],
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section !== 'body') {
+          return;
+        }
+        const treeRow = treeRows[hookData.row.index];
+        if (!treeRow?.isChild) {
+          return;
+        }
+        hookData.cell.styles.fillColor = [248, 250, 252];
+        hookData.cell.styles.fontSize = 8;
+        hookData.cell.styles.textColor = [71, 85, 105];
+        if (hookData.column.index === 0) {
+          hookData.cell.styles.cellPadding = {
+            top: 2.5,
+            right: 3,
+            bottom: 2.5,
+            left: 3 + Math.min(treeRow.depth, 3) * 6,
+          };
+        }
+      },
+      didDrawCell: (hookData) => {
+        if (hookData.section !== 'body' || hookData.column.index !== 0) {
+          return;
+        }
+        const treeRow = treeRows[hookData.row.index];
+        if (!treeRow?.isChild) {
+          return;
+        }
+        const lineX = hookData.cell.x + 2.5 + Math.min(treeRow.depth - 1, 2) * 4;
+        doc.setDrawColor(159, 18, 57); // #9f1239
+        doc.setLineWidth(0.6);
+        doc.line(
+          lineX,
+          hookData.cell.y + 1,
+          lineX,
+          hookData.cell.y + hookData.cell.height - 1,
+        );
       },
     });
 
@@ -697,13 +756,21 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Exports the currently displayed document list into an Excel workbook (.xlsx) using xlsx and file-saver.
+   * Exports the currently displayed document list into a flat Excel workbook (.xlsx)
+   * with a `Documentos Asociados` column preserving native filtering and sorting.
    */
   exportExcel(): void {
     const docs = this.getDocumentsToExport();
+    const readerOnly = this.isReaderOnly();
+    const visibleIds = new Set(docs.map((d) => String(d.id)));
     const data = docs.map((d) => ({
       Código: d.code || 'S/C',
       Título: d.title || '',
+      'Documentos Asociados': formatAssociatedDocumentCodes(
+        d.child_documents,
+        readerOnly,
+        visibleIds,
+      ),
       Proceso: this.getProcessAreaLabel(d.process_area),
       Versión: this.formatVersion(d.version),
       Estado: this.getStatusLabel(d.status),
@@ -711,6 +778,15 @@ export class DocumentListComponent implements OnInit {
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(data);
+    worksheet['!cols'] = [
+      { wch: 16 },
+      { wch: 46 },
+      { wch: 32 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 12 },
+    ];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Listado Maestro');
 
@@ -781,13 +857,53 @@ export class DocumentListComponent implements OnInit {
     this.cdr.markForCheck();
   }
 
-  /** Returns child documents visible to the active user (APPROVED only for READER-only users). */
+  /**
+   * Returns child documents visible to the active user:
+   * - `READER`-only users see strictly `'APPROVED'` children.
+   * - When an explicit status filter is active, only children matching that status are returned.
+   * - Otherwise (`Todos los estados`), excludes `'OBSOLETE'` and `'DISCONTINUED'` children.
+   */
   getVisibleChildDocuments(doc: Document): RelatedDocumentSummary[] {
     const children = doc.child_documents ?? [];
     if (this.isReaderOnly()) {
       return children.filter((child) => child.status === 'APPROVED');
     }
-    return children;
+    const activeStatus = this._selectedStatus();
+    if (activeStatus !== null) {
+      return children.filter((child) => child.status === activeStatus);
+    }
+    return children.filter(
+      (child) => child.status !== 'OBSOLETE' && child.status !== 'DISCONTINUED',
+    );
+  }
+
+  /**
+   * Collapses any currently expanded rows whose visible child count has dropped to `0`
+   * after a status filter change.
+   */
+  private pruneExpandedRows(): void {
+    const tableKeys = this.documentsTable?.expandedRowKeys ?? {};
+    const mergedKeys = { ...this.expandedRows, ...tableKeys };
+    const activeKeys = Object.keys(mergedKeys).filter((key) => mergedKeys[key]);
+    if (activeKeys.length === 0) {
+      return;
+    }
+
+    const docsById = new Map(
+      this.documentService.documents().map((doc) => [String(doc.id), doc]),
+    );
+    const nextExpanded: Record<string, boolean> = {};
+    for (const key of activeKeys) {
+      const doc = docsById.get(key);
+      if (doc && this.getVisibleChildDocuments(doc).length > 0) {
+        nextExpanded[key] = true;
+      }
+    }
+
+    this.expandedRows = nextExpanded;
+    if (this.documentsTable) {
+      this.documentsTable.expandedRowKeys = { ...nextExpanded };
+    }
   }
 
   /** Returns the number of child documents linked to a parent document row. */
