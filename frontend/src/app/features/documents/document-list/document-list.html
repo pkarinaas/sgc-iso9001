@@ -65,6 +65,8 @@
 
     <p-table
       #dt
+      dataKey="id"
+      [expandedRowKeys]="expandedRows"
       [value]="displayedDocuments"
       [loading]="documentService.loading()"
       [paginator]="true"
@@ -111,21 +113,23 @@
             appendTo="body"
           />
 
-          <!-- Status filter -->
-          <p-select
-            #statusSelect
-            id="select-doc-status-filter"
-            size="small"
-            [options]="statusOptions"
-            [(ngModel)]="selectedStatus"
-            (onChange)="onStatusChange($event, dt, statusSelect)"
-            optionLabel="label"
-            optionValue="value"
-            placeholder="Filtrar por estado"
-            [showClear]="true"
-            class="doc-list-filters__select"
-            appendTo="body"
-          />
+          <!-- Status filter (hidden for READER-only users since only APPROVED documents are visible) -->
+          @if (!isReaderOnly()) {
+            <p-select
+              #statusSelect
+              id="select-doc-status-filter"
+              size="small"
+              [options]="statusOptions"
+              [(ngModel)]="selectedStatus"
+              (onChange)="onStatusChange($event, dt, statusSelect)"
+              optionLabel="label"
+              optionValue="value"
+              placeholder="Filtrar por estado"
+              [showClear]="true"
+              class="doc-list-filters__select"
+              appendTo="body"
+            />
+          }
 
           <!-- Date range filter: Desde -->
           <p-datepicker
@@ -161,6 +165,10 @@
       <!-- Column headers -->
       <ng-template #header>
         <tr>
+          <th
+            style="width: 2.75rem; min-width: 2.75rem; text-align: center"
+            aria-label="Documentos asociados"
+          ></th>
           <th pSortableColumn="code" class="col-code">
             <span class="th-sort-content">Código <p-sort-icon field="code" /></span>
           </th>
@@ -180,8 +188,34 @@
       </ng-template>
 
       <!-- Row body -->
-      <ng-template #body let-doc let-rowIndex="rowIndex">
+      <ng-template #body let-doc let-rowIndex="rowIndex" let-expanded="expanded">
         <tr>
+          <!-- Child documents expander -->
+          <td style="width: 2.75rem; text-align: center; padding: 0.5rem 0.25rem">
+            @if (getChildCount(doc) > 0) {
+              <button
+                [id]="'btn-expand-' + doc.id"
+                type="button"
+                pButton
+                [pRowToggler]="doc"
+                class="p-button-text p-button-rounded p-button-sm"
+                [style.color]="
+                  expanded
+                    ? 'var(--p-primary-color, #881337)'
+                    : 'var(--p-text-muted-color, #64748b)'
+                "
+                style="padding: 0.25rem 0.35rem; gap: 0.2rem"
+                [pTooltip]="getExpandTooltip(doc)"
+                tooltipPosition="top"
+                [attr.aria-label]="getExpandTooltip(doc)"
+                [attr.aria-expanded]="expanded"
+              >
+                <i [class]="expanded ? 'pi pi-chevron-down' : 'pi pi-chevron-right'"></i>
+                <span style="font-size: 0.72rem; font-weight: 600">{{ getChildCount(doc) }}</span>
+              </button>
+            }
+          </td>
+
           <!-- Code -->
           <td>
             <span class="doc-code">{{ doc.code }}</span>
@@ -409,10 +443,27 @@
         </tr>
       </ng-template>
 
+      <!-- Expanded row: associated child documents -->
+      <ng-template #expandedrow let-doc>
+        @let visibleChildren = getVisibleChildDocuments(doc);
+        @if (visibleChildren.length > 0) {
+          <tr>
+            <td colspan="8" style="padding: 0.5rem 0.75rem; background: transparent">
+              <app-related-documents-subtable
+                [children]="visibleChildren"
+                [loadingPdfId]="loadingPdfId"
+                [isLoadingPdf]="isLoadingPdf"
+                (openPdf)="openRelatedDocumentPdf($event)"
+              />
+            </td>
+          </tr>
+        }
+      </ng-template>
+
       <!-- ── Empty message ── -->
       <ng-template #emptymessage>
         <tr>
-          <td colspan="7" class="doc-list-empty">
+          <td colspan="8" class="doc-list-empty">
             <i class="pi pi-folder-open doc-list-empty__icon"></i>
             <p>No se encontraron documentos con los filtros seleccionados.</p>
           </td>
@@ -490,6 +541,93 @@
       ) {
         <small class="doc-form-error">El proceso es obligatorio.</small>
       }
+    </div>
+
+    <!-- Child documents association (optional) -->
+    <div class="doc-form-field">
+      <label for="select-doc-children" class="doc-form-label"> Documentos asociados </label>
+      <p-select
+        inputId="select-doc-children"
+        formControlName="childDocumentIds"
+        [options]="uploadChildDocumentOptions()"
+        optionLabel="chipLabel"
+        optionValue="id"
+        [multiple]="true"
+        [checkmark]="true"
+        [filter]="true"
+        filterBy="code,title"
+        [showClear]="true"
+        appendTo="body"
+        placeholder="Buscar por código o título..."
+        emptyFilterMessage="No se encontraron documentos coincidentes"
+        emptyMessage="No hay documentos disponibles para asociar"
+        class="w-full doc-form-select"
+        [panelStyle]="{ 'max-width': 'min(480px, 92vw)' }"
+        (onChange)="onUploadChildDocumentsChange()"
+      >
+        <ng-template #selectedItem>
+          @let selectedLabels =
+            getSelectedChildLabels(
+              documentForm.controls.childDocumentIds.value,
+              uploadChildDocumentOptions()
+            );
+          @if (selectedLabels.length <= 3) {
+            <span
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
+                overflow: hidden;
+                min-width: 0;
+              "
+            >
+              @for (label of selectedLabels; track label) {
+                <span
+                  style="
+                    background: #f1f5f9;
+                    color: #1e293b;
+                    border-radius: 9999px;
+                    padding: 0.05rem 0.45rem;
+                    font-size: 0.75rem;
+                    font-weight: 500;
+                    white-space: nowrap;
+                  "
+                  >{{ label }}</span
+                >
+              }
+            </span>
+          } @else {
+            <span>{{ selectedLabels.length }} documentos seleccionados</span>
+          }
+        </ng-template>
+        <ng-template #item let-option>
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 0.45rem;
+              min-width: 0;
+              font-size: 0.84rem;
+            "
+          >
+            <span style="font-weight: 600; color: #1e293b; flex-shrink: 0">{{
+              option.code || 'S/C'
+            }}</span>
+            <span style="color: #94a3b8; flex-shrink: 0">—</span>
+            <span
+              style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155"
+              >{{ option.title }}</span
+            >
+            <span style="font-size: 0.75rem; color: #64748b; flex-shrink: 0">
+              ({{ option.versionLabel }} · {{ option.statusLabel }})
+            </span>
+          </div>
+        </ng-template>
+      </p-select>
+      <small style="font-size: 0.75rem; color: #64748b; line-height: 1.35">
+        Opcional. Vincula instructivos u otros documentos dependientes. Se excluyen obsoletos,
+        discontinuados y referencias circulares.
+      </small>
     </div>
 
     <!-- Upload component -->
@@ -616,6 +754,92 @@
       ) {
         <small class="doc-form-error">El proceso es obligatorio.</small>
       }
+    </div>
+
+    <!-- Child documents association (optional) -->
+    <div class="doc-form-field">
+      <label for="select-edit-doc-children" class="doc-form-label"> Documentos asociados </label>
+      <p-select
+        inputId="select-edit-doc-children"
+        formControlName="childDocumentIds"
+        [options]="editChildDocumentOptions()"
+        optionLabel="chipLabel"
+        optionValue="id"
+        [multiple]="true"
+        [checkmark]="true"
+        [filter]="true"
+        filterBy="code,title"
+        [showClear]="true"
+        appendTo="body"
+        placeholder="Buscar por código o título..."
+        emptyFilterMessage="No se encontraron documentos coincidentes"
+        emptyMessage="No hay documentos disponibles para asociar"
+        class="w-full doc-form-select"
+        [panelStyle]="{ 'max-width': 'min(480px, 92vw)' }"
+      >
+        <ng-template #selectedItem>
+          @let selectedLabels =
+            getSelectedChildLabels(
+              editDocumentForm.controls.childDocumentIds.value,
+              editChildDocumentOptions()
+            );
+          @if (selectedLabels.length <= 3) {
+            <span
+              style="
+                display: inline-flex;
+                align-items: center;
+                gap: 0.25rem;
+                overflow: hidden;
+                min-width: 0;
+              "
+            >
+              @for (label of selectedLabels; track label) {
+                <span
+                  style="
+                    background: #f1f5f9;
+                    color: #1e293b;
+                    border-radius: 9999px;
+                    padding: 0.05rem 0.45rem;
+                    font-size: 0.75rem;
+                    font-weight: 500;
+                    white-space: nowrap;
+                  "
+                  >{{ label }}</span
+                >
+              }
+            </span>
+          } @else {
+            <span>{{ selectedLabels.length }} documentos seleccionados</span>
+          }
+        </ng-template>
+        <ng-template #item let-option>
+          <div
+            style="
+              display: flex;
+              align-items: center;
+              gap: 0.45rem;
+              min-width: 0;
+              font-size: 0.84rem;
+            "
+          >
+            <span style="font-weight: 600; color: #1e293b; flex-shrink: 0">{{
+              option.code || 'S/C'
+            }}</span>
+            <span style="color: #94a3b8; flex-shrink: 0">—</span>
+            <span
+              style="overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #334155"
+              >{{ option.title }}</span
+            >
+            <span style="font-size: 0.75rem; color: #64748b; flex-shrink: 0">
+              ({{ option.versionLabel }} · {{ option.statusLabel }})
+            </span>
+          </div>
+        </ng-template>
+      </p-select>
+      <small style="font-size: 0.75rem; color: #64748b; line-height: 1.35">
+        Opcional. Vincula instructivos u otros documentos dependientes. Se excluyen obsoletos,
+        discontinuados y referencias circulares.
+      </small>
     </div>
 
     <!-- Dialog footer with Cancel and Save buttons -->

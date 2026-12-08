@@ -74,10 +74,12 @@ describe('DocumentListComponent', () => {
     loading: signal<boolean>(false),
     error: signal<string | null>(null),
     loadDocuments: vi.fn().mockResolvedValue(undefined),
-    createDocument: vi.fn().mockResolvedValue(undefined),
+    createDocument: vi.fn().mockResolvedValue(null),
     updateDocument: vi.fn().mockResolvedValue(undefined),
     deleteDocument: vi.fn().mockResolvedValue(undefined),
     updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+    syncDocumentRelations: vi.fn().mockResolvedValue({ added: [], removed: [] }),
+    wouldCreateCycle: vi.fn().mockReturnValue(false),
     retryDriveSync: vi.fn().mockResolvedValue(undefined),
     getDriveSyncStatus: vi.fn().mockResolvedValue(null),
     updateLocalDriveSyncState: vi.fn(),
@@ -1374,6 +1376,7 @@ describe('DocumentListComponent', () => {
           title: docWithArea.title,
           code: docWithArea.code,
           process_area: 'quimica_clinica',
+          childDocumentIds: [],
         });
       });
 
@@ -1667,7 +1670,7 @@ describe('DocumentListComponent', () => {
     });
 
     describe('Google Drive Backup Status & Manual Retry', () => {
-      it('should render "Respaldo" column header immediately before "Acciones" and use colspan 7 on empty table', () => {
+      it('should render "Respaldo" column header immediately before "Acciones" and use colspan 8 on empty table', () => {
         mockDocumentService.documents.set([]);
         fixture.detectChanges();
 
@@ -1682,7 +1685,7 @@ describe('DocumentListComponent', () => {
         expect(actionsIndex).toBe(backupIndex + 1);
 
         const emptyCell = fixture.nativeElement.querySelector('.doc-list-empty') as HTMLElement | null;
-        expect(emptyCell?.getAttribute('colspan')).toBe('7');
+        expect(emptyCell?.getAttribute('colspan')).toBe('8');
       });
 
       it('should display a muted dash for DRAFT and REVIEWED documents', () => {
@@ -2213,6 +2216,444 @@ describe('DocumentListComponent', () => {
         component.currentUserRole = 'READER';
         fixture.detectChanges();
         expect(compiled.querySelector('[data-tour="repository-upload-btn"]')).toBeNull();
+      });
+    });
+
+    describe('Hierarchical Document Associations & Row Expansion', () => {
+      const parentApproved: Document = {
+        id: '100',
+        code: 'PE-02',
+        title: 'Procedimiento Química Clínica',
+        version: 1,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/pe02.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-03T10:00:00Z',
+        parent_document_ids: [],
+        child_documents: [
+          {
+            id: 101,
+            code: 'INS-QUI-01',
+            title: 'Instructivo Borrador',
+            version: 0,
+            status: 'DRAFT',
+            file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+          {
+            id: 102,
+            code: 'INS-QUI-02',
+            title: 'Instructivo Aprobado',
+            version: 0,
+            status: 'APPROVED',
+            file_url: 'https://storage.supabase.com/sgc-files/ins02.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+        ],
+      };
+
+      const childDraftDoc: Document = {
+        id: '101',
+        code: 'INS-QUI-01',
+        title: 'Instructivo Borrador',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-04T10:00:00Z',
+        parent_document_ids: [100],
+        child_documents: [],
+      };
+
+      const childApprovedDoc: Document = {
+        id: '102',
+        code: 'INS-QUI-02',
+        title: 'Instructivo Aprobado',
+        version: 0,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins02.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+        child_documents: [],
+      };
+
+      const obsoleteDoc: Document = {
+        id: '103',
+        code: 'INS-OBS-01',
+        title: 'Instructivo Obsoleto',
+        version: 0,
+        status: 'OBSOLETE',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/insobs.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-11-01T10:00:00Z',
+        updated_at: '2026-11-05T10:00:00Z',
+        parent_document_ids: [],
+        child_documents: [],
+      };
+
+      const discontinuedDoc: Document = {
+        id: '104',
+        code: 'INS-BAJ-01',
+        title: 'Instructivo Dado de Baja',
+        version: 0,
+        status: 'DISCONTINUED',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        creator_id: 'usr-1',
+        created_at: '2026-11-01T10:00:00Z',
+        updated_at: '2026-11-05T10:00:00Z',
+        parent_document_ids: [],
+        child_documents: [],
+      };
+
+      it('should filter modal candidate options excluding self, cycles, and OBSOLETE/DISCONTINUED unless already linked', () => {
+        mockDocumentService.documents.set([
+          parentApproved,
+          childDraftDoc,
+          childApprovedDoc,
+          obsoleteDoc,
+          discontinuedDoc,
+        ]);
+        mockDocumentService.wouldCreateCycle.mockImplementation(
+          (_parentId: number, candidateId: number) => candidateId === 101,
+        );
+
+        try {
+          component.openUploadDialog();
+          expect(component.uploadChildDocumentOptions().map((o) => o.id)).toEqual([
+            101,
+            102,
+            100,
+          ]);
+
+          const editingWithLinkedObsolete: Document = {
+            ...parentApproved,
+            child_documents: [
+              ...(parentApproved.child_documents ?? []),
+              {
+                id: 103,
+                code: 'INS-OBS-01',
+                title: 'Instructivo Obsoleto',
+                version: 0,
+                status: 'OBSOLETE',
+                file_url: null,
+                process_area: 'quimica_clinica',
+                relation_type: 'CHILD_DOCUMENT',
+              },
+            ],
+          };
+          component.openEditDocumentModal(editingWithLinkedObsolete);
+
+          const editOptionIds = component.editChildDocumentOptions().map((o) => o.id);
+          // Excludes self (100), cyclic candidate (101), and unlinked DISCONTINUED (104), while keeping linked OBSOLETE (103)
+          expect(editOptionIds).toEqual([103, 102]);
+        } finally {
+          mockDocumentService.wouldCreateCycle.mockReturnValue(false);
+        }
+      });
+
+      it('should pre-populate inherited childDocumentIds when entering an existing code and from doc.child_documents on edit', () => {
+        mockDocumentService.documents.set([parentApproved, childDraftDoc, childApprovedDoc]);
+
+        component.openUploadDialog();
+        component.documentForm.controls.code.setValue('PE-02');
+        expect(component.documentForm.controls.childDocumentIds.value).toEqual([101, 102]);
+
+        // Manual edit stops code changes from overwriting selection
+        component.onUploadChildDocumentsChange();
+        component.documentForm.controls.childDocumentIds.setValue([102]);
+        component.documentForm.controls.code.setValue('PE-02');
+        expect(component.documentForm.controls.childDocumentIds.value).toEqual([102]);
+
+        component.openEditDocumentModal(parentApproved);
+        expect(component.editDocumentForm.controls.childDocumentIds.value).toEqual([101, 102]);
+      });
+
+      it('should persist child relations via syncDocumentRelations on saveDocument and saveEditDocument', async () => {
+        mockDocumentService.documents.set([parentApproved, childDraftDoc, childApprovedDoc]);
+        mockDocumentService.createDocument.mockResolvedValueOnce(250);
+        mockDocumentService.syncDocumentRelations.mockResolvedValue({ added: [102], removed: [] });
+
+        const pdfFile = new File(['pdf'], 'new.pdf', { type: 'application/pdf' });
+        component.openUploadDialog();
+        component.documentForm.patchValue({
+          title: 'Nuevo Documento Padre',
+          code: 'PE-99',
+          process_area: 'quimica_clinica',
+          childDocumentIds: [102],
+          file: pdfFile,
+        });
+
+        await component.saveDocument();
+
+        expect(mockDocumentService.syncDocumentRelations).toHaveBeenCalledWith(250, [102]);
+
+        mockDocumentService.syncDocumentRelations.mockClear();
+        component.openEditDocumentModal(parentApproved);
+        component.editDocumentForm.patchValue({
+          childDocumentIds: [101],
+        });
+
+        await component.saveEditDocument();
+
+        expect(mockDocumentService.syncDocumentRelations).toHaveBeenCalledWith(100, [101]);
+      });
+
+      it('should keep edit modal open and show Spanish error toast when syncDocumentRelations fails', async () => {
+        mockDocumentService.syncDocumentRelations.mockRejectedValueOnce(
+          new Error(
+            'No se puede crear la asociación porque generaría una referencia circular en la jerarquía documental.',
+          ),
+        );
+
+        component.openEditDocumentModal(parentApproved);
+        component.editDocumentForm.patchValue({ childDocumentIds: [101] });
+
+        await component.saveEditDocument();
+
+        expect(component.isEditModalVisible).toBe(true);
+        expect(component.editDocumentForm.controls.childDocumentIds.value).toEqual([101]);
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error al actualizar',
+            detail:
+              'No se puede crear la asociación porque generaría una referencia circular en la jerarquía documental.',
+          }),
+        );
+      });
+
+      it('should render expand toggle only when visible child documents exist', () => {
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        mockDocumentService.documents.set([parentApproved, childApprovedDoc]);
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        const parentToggle = host.querySelector('#btn-expand-100') as HTMLButtonElement | null;
+        const leafToggle = host.querySelector('#btn-expand-102') as HTMLButtonElement | null;
+
+        expect(parentToggle).not.toBeNull();
+        expect(parentToggle?.textContent).toContain('2');
+        expect(leafToggle).toBeNull();
+      });
+
+      it('should render subtable on expanded row and open PDF viewer via openRelatedDocumentPdf', async () => {
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        mockDocumentService.documents.set([parentApproved, childDraftDoc, childApprovedDoc]);
+        component.expandedRows = { '100': true };
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        const subtable = host.querySelector('app-related-documents-subtable');
+        expect(subtable).not.toBeNull();
+        expect(subtable?.textContent).toContain('INS-QUI-01');
+        expect(subtable?.textContent).toContain('INS-QUI-02');
+
+        const openPdfSpy = vi.spyOn(component, 'openPdfViewer').mockResolvedValue(undefined);
+        const childBtn = host.querySelector('#btn-child-pdf-102') as HTMLButtonElement;
+        childBtn.click();
+        await Promise.resolve();
+
+        expect(openPdfSpy).toHaveBeenCalledWith(childApprovedDoc);
+      });
+
+      it('should show graceful Spanish warning toast in openRelatedDocumentPdf when document or file_url is unavailable', async () => {
+        mockDocumentService.documents.set([parentApproved, discontinuedDoc]);
+
+        await component.openRelatedDocumentPdf({
+          id: 999,
+          code: 'MISSING',
+          title: 'Inexistente',
+          version: 0,
+          status: 'APPROVED',
+          file_url: 'https://example.com/missing.pdf',
+          process_area: null,
+          relation_type: 'CHILD_DOCUMENT',
+        });
+
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'warn',
+            summary: 'Documento no disponible',
+          }),
+        );
+
+        await component.openRelatedDocumentPdf({
+          id: 104,
+          code: 'INS-BAJ-01',
+          title: 'Sin PDF',
+          version: 0,
+          status: 'DISCONTINUED',
+          file_url: null,
+          process_area: 'quimica_clinica',
+          relation_type: 'CHILD_DOCUMENT',
+        });
+
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'warn',
+            summary: 'Archivo no disponible',
+          }),
+        );
+      });
+
+      it('should hide status filter and restrict parents/children/expand toggles to APPROVED for READER-only users', () => {
+        const parentWithOnlyDraftChild: Document = {
+          ...parentApproved,
+          id: '110',
+          code: 'PE-05',
+          child_documents: [parentApproved.child_documents![0]],
+        };
+        mockDocumentService.documents.set([
+          parentApproved,
+          parentWithOnlyDraftChild,
+          childDraftDoc,
+          childApprovedDoc,
+        ]);
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(component.isReaderOnly()).toBe(true);
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('#select-doc-status-filter')).toBeNull();
+        expect(component.displayedDocuments.map((d) => d.id)).toEqual(['100', '110', '102']);
+        expect(component.getVisibleChildDocuments(parentApproved).map((c) => c.id)).toEqual([102]);
+        expect(host.querySelector('#btn-expand-100')).not.toBeNull();
+        expect(host.querySelector('#btn-expand-110')).toBeNull();
+      });
+
+      it('should exclude non-matching children and prune stale expanded rows when ADMIN filters by APPROVED', () => {
+        const parentOnlyDraftChildren: Document = {
+          ...parentApproved,
+          child_documents: [parentApproved.child_documents![0]],
+        };
+        mockDocumentService.documents.set([parentOnlyDraftChildren, childDraftDoc]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        component.expandedRows = { '100': true };
+        fixture.detectChanges();
+
+        expect(fixture.nativeElement.querySelector('app-related-documents-subtable')).not.toBeNull();
+
+        component.selectedStatus = 'APPROVED';
+        fixture.detectChanges();
+
+        expect(component.getVisibleChildDocuments(parentOnlyDraftChildren)).toEqual([]);
+        expect(component.expandedRows['100']).toBeUndefined();
+        expect(fixture.nativeElement.querySelector('#btn-expand-100')).toBeNull();
+        expect(fixture.nativeElement.querySelector('app-related-documents-subtable')).toBeNull();
+      });
+
+      it('should restore non-obsolete and non-discontinued children when ADMIN clears the status filter', () => {
+        const parentMixed: Document = {
+          ...parentApproved,
+          child_documents: [
+            ...(parentApproved.child_documents ?? []),
+            {
+              id: 103,
+              code: 'INS-OBS-01',
+              title: 'Obsoleto',
+              version: 0,
+              status: 'OBSOLETE',
+              file_url: null,
+              process_area: 'quimica_clinica',
+              relation_type: 'CHILD_DOCUMENT',
+            },
+            {
+              id: 104,
+              code: 'INS-BAJ-01',
+              title: 'Dado de baja',
+              version: 0,
+              status: 'DISCONTINUED',
+              file_url: null,
+              process_area: 'quimica_clinica',
+              relation_type: 'CHILD_DOCUMENT',
+            },
+          ],
+        };
+        mockDocumentService.documents.set([parentMixed]);
+        component.currentUserRole = 'ADMIN';
+
+        component.selectedStatus = 'APPROVED';
+        expect(component.getVisibleChildDocuments(parentMixed).map((c) => c.id)).toEqual([102]);
+
+        component.selectedStatus = null;
+        expect(component.getVisibleChildDocuments(parentMixed).map((c) => c.id)).toEqual([
+          101,
+          102,
+        ]);
+      });
+
+      it('exportPdf() should output tree rows with child Proceso, Fecha, Latin-1 prefix, and visibleIds/readerOnly scoping', () => {
+        mockAutoTable.mockClear();
+        mockDocumentService.documents.set([parentApproved, childDraftDoc, childApprovedDoc]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = 'APPROVED';
+        component.documentsTable.filteredValue = [parentApproved, childApprovedDoc];
+        fixture.detectChanges();
+
+        component.exportPdf();
+
+        const callConfig = mockAutoTable.mock.calls[0][1];
+        expect(callConfig.body).toHaveLength(2);
+        expect(callConfig.body[0][0]).toBe('PE-02');
+        expect(callConfig.body[1][0]).toBe('- INS-QUI-02');
+        expect(callConfig.body[1][2]).toBe('Química Clínica');
+        expect(callConfig.body[1][5]).toBe('12/2026');
+        // No unsupported Unicode arrow characters
+        expect(String(callConfig.body[1][0])).not.toMatch(/[^\x20-\xFF]/);
+
+        // Also verify READER-only scoping excludes DRAFT children even if present in input rows
+        mockAutoTable.mockClear();
+        component.documentsTable.filteredValue = null;
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        component.exportPdf();
+        const readerCallConfig = mockAutoTable.mock.calls[0][1];
+        expect(readerCallConfig.body).toHaveLength(2);
+        expect(readerCallConfig.body.map((r: string[]) => r[0])).toEqual(['PE-02', '- INS-QUI-02']);
+      });
+
+      it('exportExcel() should export flat rows with Documentos Asociados scoped by visibleIds and readerOnly', () => {
+        mockSaveAs.mockClear();
+        const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+        mockDocumentService.documents.set([parentApproved, childDraftDoc, childApprovedDoc]);
+
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        fixture.detectChanges();
+
+        component.exportExcel();
+        let exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        // Strictly flat: 1 row per document in repository (no extra child sub-rows)
+        expect(exportedRows).toHaveLength(3);
+        const parentRowUnfiltered = exportedRows.find((r) => r['Código'] === 'PE-02');
+        expect(parentRowUnfiltered?.['Documentos Asociados']).toBe('INS-QUI-01, INS-QUI-02');
+
+        jsonToSheetSpy.mockClear();
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        component.exportExcel();
+        exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows).toHaveLength(2);
+        const parentRowReader = exportedRows.find((r) => r['Código'] === 'PE-02');
+        expect(parentRowReader?.['Documentos Asociados']).toBe('INS-QUI-02');
+        const leafRowReader = exportedRows.find((r) => r['Código'] === 'INS-QUI-02');
+        expect(leafRowReader?.['Documentos Asociados']).toBe('-');
       });
     });
   });

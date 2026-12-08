@@ -9,16 +9,16 @@
     </p>
   </header>
 
-  <!-- Global Date Range Filter -->
-  <div class="mb-6">
-    <app-dashboard-date-filter
-      (dateRangeChange)="onDateRangeChange($event)"
-      (invalidStateChange)="onDateRangeInvalidChange($event)"
-    />
-  </div>
-
   <!-- Section: Analytics & Metrics - Admin Only -->
   @if (isAdmin) {
+    <!-- Global Date Range Filter -->
+    <div class="mb-6">
+      <app-dashboard-date-filter
+        (dateRangeChange)="onDateRangeChange($event)"
+        (invalidStateChange)="onDateRangeInvalidChange($event)"
+      />
+    </div>
+
     <section class="dashboard-analytics mb-6" id="dashboard-analytics-section">
       <div class="analytics-grid mt-5" style="margin-top: 2rem">
         <!-- Card 1: Documents by Status Chart -->
