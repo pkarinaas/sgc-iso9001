@@ -866,4 +866,572 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       expect(service.documents()[1]).toEqual(expect.objectContaining(sampleDocs[1]));
     });
   });
+
+  describe('Hierarchical Document Relations', () => {
+    it('loadDocuments() should hydrate deduplicated sorted child_documents and parent_document_ids in a single query', async () => {
+      const rawRow = {
+        id: '10',
+        code: 'PE-02',
+        title: 'Procedimiento Química',
+        version: 0,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/pe02.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+        outgoing_relations: [
+          {
+            relation_type: 'CHILD_DOCUMENT',
+            child_document: {
+              id: 22,
+              code: 'INS-QUI-10',
+              title: 'Instructivo 10',
+              version: 0,
+              status: 'DRAFT',
+              file_url: 'https://storage.supabase.com/sgc-files/ins10.pdf',
+              process_area: 'quimica_clinica',
+            },
+          },
+          {
+            relation_type: 'CHILD_DOCUMENT',
+            child_document: {
+              id: 20,
+              code: 'INS-QUI-2',
+              title: 'Instructivo 2 v00',
+              version: 0,
+              status: 'APPROVED',
+              file_url: 'https://storage.supabase.com/sgc-files/ins2_v00.pdf',
+              process_area: 'quimica_clinica',
+            },
+          },
+          {
+            relation_type: 'CHILD_DOCUMENT',
+            child_document: {
+              id: 21,
+              code: 'INS-QUI-2',
+              title: 'Instructivo 2 v01',
+              version: 1,
+              status: 'APPROVED',
+              file_url: 'https://storage.supabase.com/sgc-files/ins2_v01.pdf',
+              process_area: 'quimica_clinica',
+            },
+          },
+          // Duplicate child ID should be ignored
+          {
+            relation_type: 'RECORD',
+            child_document: {
+              id: 21,
+              code: 'INS-QUI-2',
+              title: 'Duplicate',
+              version: 1,
+              status: 'APPROVED',
+              file_url: null,
+              process_area: 'quimica_clinica',
+            },
+          },
+        ],
+        incoming_relations: [{ parent_document_id: 5 }, { parent_document_id: 2 }],
+      };
+
+      const orderMock = vi.fn().mockResolvedValueOnce({ data: [rawRow], error: null });
+      const selectMock = vi.fn().mockReturnValue({ order: orderMock });
+      const fromSpy = vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        select: selectMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.loadDocuments();
+
+      expect(fromSpy).toHaveBeenCalledTimes(1);
+      expect(fromSpy).toHaveBeenCalledWith('documents');
+      const [hydrated] = service.documents();
+      expect(hydrated.child_documents?.map((c) => c.id)).toEqual([21, 20, 22]);
+      expect(hydrated.parent_document_ids).toEqual([2, 5]);
+    });
+
+    it('loadDocuments() should strip raw relation embed properties and ignore invalid child payloads', async () => {
+      const rawRow = {
+        id: '15',
+        code: 'MAN-01',
+        title: 'Manual SGC',
+        version: 0,
+        status: 'APPROVED',
+        process_area: 'calidad',
+        file_url: 'https://storage.supabase.com/sgc-files/man01.pdf',
+        creator_id: 'usr-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-01T10:00:00Z',
+        outgoing_relations: [
+          { relation_type: 'CHILD_DOCUMENT', child_document: null },
+          { relation_type: 'CHILD_DOCUMENT', child_document: { id: 0, code: 'BAD', title: 'Bad', version: 0, status: 'DRAFT' } },
+        ],
+        incoming_relations: [{ parent_document_id: -3 }, { parent_document_id: 4 }],
+      };
+
+      const orderMock = vi.fn().mockResolvedValueOnce({ data: [rawRow], error: null });
+      const selectMock = vi.fn().mockReturnValue({ order: orderMock });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        select: selectMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.loadDocuments();
+
+      const [hydrated] = service.documents() as unknown as Record<string, unknown>[];
+      expect(hydrated['outgoing_relations']).toBeUndefined();
+      expect(hydrated['incoming_relations']).toBeUndefined();
+      expect(hydrated['child_documents']).toEqual([]);
+      expect(hydrated['parent_document_ids']).toEqual([4]);
+    });
+
+    it('wouldCreateCycle() should reject self-references and invalid non-positive IDs', () => {
+      expect(service.wouldCreateCycle(10, 10, [])).toBe(true);
+      expect(service.wouldCreateCycle(0, 10, [])).toBe(true);
+      expect(service.wouldCreateCycle(10, -1, [])).toBe(true);
+    });
+
+    it('wouldCreateCycle() should reject direct cycles (A -> B when B -> A exists)', () => {
+      const docs: Document[] = [
+        {
+          id: '1',
+          code: 'A',
+          title: 'Doc A',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [2],
+          child_documents: [],
+        },
+        {
+          id: '2',
+          code: 'B',
+          title: 'Doc B',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [],
+          child_documents: [
+            {
+              id: 1,
+              code: 'A',
+              title: 'Doc A',
+              version: 0,
+              status: 'APPROVED',
+              file_url: null,
+              process_area: null,
+              relation_type: 'CHILD_DOCUMENT',
+            },
+          ],
+        },
+      ];
+
+      expect(service.wouldCreateCycle(1, 2, docs)).toBe(true);
+    });
+
+    it('wouldCreateCycle() should reject indirect transitive cycles (C -> A when A -> B -> C)', () => {
+      const docs: Document[] = [
+        {
+          id: '1',
+          code: 'A',
+          title: 'Doc A',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [],
+        },
+        {
+          id: '2',
+          code: 'B',
+          title: 'Doc B',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [1],
+        },
+        {
+          id: '3',
+          code: 'C',
+          title: 'Doc C',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [2],
+        },
+      ];
+
+      expect(service.wouldCreateCycle(3, 1, docs)).toBe(true);
+      expect(service.wouldCreateCycle(2, 1, docs)).toBe(true);
+    });
+
+    it('wouldCreateCycle() should allow valid multi-parent DAG links (A -> C and B -> C)', () => {
+      const docs: Document[] = [
+        {
+          id: '1',
+          code: 'A',
+          title: 'Doc A',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [],
+        },
+        {
+          id: '2',
+          code: 'B',
+          title: 'Doc B',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [],
+        },
+        {
+          id: '3',
+          code: 'C',
+          title: 'Shared Child C',
+          version: 0,
+          status: 'APPROVED',
+          file_url: null,
+          creator_id: 'u1',
+          created_at: '',
+          updated_at: '',
+          parent_document_ids: [1],
+        },
+      ];
+
+      expect(service.wouldCreateCycle(2, 3, docs)).toBe(false);
+    });
+
+    it('addDocumentRelation() should block self-reference/invalid IDs before querying and insert valid relations', async () => {
+      const fromSpy = vi.spyOn(supabase, 'from');
+
+      await expect(service.addDocumentRelation(5, 5)).rejects.toThrow(
+        'Un documento no puede asociarse consigo mismo.',
+      );
+      await expect(service.addDocumentRelation(0, 5)).rejects.toThrow(
+        'El documento padre no es válido.',
+      );
+      expect(fromSpy).not.toHaveBeenCalled();
+
+      const insertedRelation = {
+        id: 'rel-1',
+        parent_document_id: 5,
+        child_document_id: 8,
+        relation_type: 'CHILD_DOCUMENT',
+        created_at: '2026-12-08T10:00:00Z',
+        created_by: 'usr-1',
+      };
+      const singleMock = vi.fn().mockResolvedValueOnce({ data: insertedRelation, error: null });
+      const selectMock = vi.fn().mockReturnValue({ single: singleMock });
+      const insertMock = vi.fn().mockReturnValue({ select: selectMock });
+      fromSpy.mockReturnValueOnce({
+        insert: insertMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      const result = await service.addDocumentRelation(5, 8);
+
+      expect(fromSpy).toHaveBeenCalledWith('document_relations');
+      expect(insertMock).toHaveBeenCalledWith({
+        parent_document_id: 5,
+        child_document_id: 8,
+        relation_type: 'CHILD_DOCUMENT',
+      });
+      expect(result).toEqual(insertedRelation);
+    });
+
+    it('removeDocumentRelation() should validate IDs and delete directed pair', async () => {
+      const eqChildMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const eqParentMock = vi.fn().mockReturnValue({ eq: eqChildMock });
+      const deleteMock = vi.fn().mockReturnValue({ eq: eqParentMock });
+      const fromSpy = vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        delete: deleteMock,
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await service.removeDocumentRelation(5, 8);
+
+      expect(fromSpy).toHaveBeenCalledWith('document_relations');
+      expect(eqParentMock).toHaveBeenCalledWith('parent_document_id', 5);
+      expect(eqChildMock).toHaveBeenCalledWith('child_document_id', 8);
+    });
+
+    it('syncDocumentRelations() should deduplicate desired IDs, compute exact delta, and batch delete/insert', async () => {
+      const fetchEqTypeMock = vi.fn().mockResolvedValueOnce({
+        data: [{ child_document_id: 2 }, { child_document_id: 3 }],
+        error: null,
+      });
+      const fetchEqParentMock = vi.fn().mockReturnValue({ eq: fetchEqTypeMock });
+      const fetchSelectMock = vi.fn().mockReturnValue({ eq: fetchEqParentMock });
+
+      const deleteInMock = vi.fn().mockResolvedValueOnce({ error: null });
+      const deleteEqTypeMock = vi.fn().mockReturnValue({ in: deleteInMock });
+      const deleteEqParentMock = vi.fn().mockReturnValue({ eq: deleteEqTypeMock });
+      const deleteMock = vi.fn().mockReturnValue({ eq: deleteEqParentMock });
+
+      const insertMock = vi.fn().mockResolvedValueOnce({ error: null });
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce({ select: fetchSelectMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ delete: deleteMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ insert: insertMock } as unknown as ReturnType<typeof supabase.from>);
+
+      const delta = await service.syncDocumentRelations(1, [3, 4, 4, 5]);
+
+      expect(delta).toEqual({ added: [4, 5], removed: [2] });
+      expect(deleteInMock).toHaveBeenCalledWith('child_document_id', [2]);
+      expect(insertMock).toHaveBeenCalledWith([
+        { parent_document_id: 1, child_document_id: 4, relation_type: 'CHILD_DOCUMENT' },
+        { parent_document_id: 1, child_document_id: 5, relation_type: 'CHILD_DOCUMENT' },
+      ]);
+
+      // Unchanged set performs only 1 fetch and 0 writes
+      const unchangedEqTypeMock = vi.fn().mockResolvedValueOnce({
+        data: [{ child_document_id: 3 }],
+        error: null,
+      });
+      fromSpy.mockReturnValueOnce({
+        select: vi.fn().mockReturnValue({
+          eq: vi.fn().mockReturnValue({ eq: unchangedEqTypeMock }),
+        }),
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      const noopDelta = await service.syncDocumentRelations(1, [3]);
+      expect(noopDelta).toEqual({ added: [], removed: [] });
+      expect(fromSpy).toHaveBeenCalledTimes(4);
+    });
+
+    it('syncDocumentRelations() should reject self-reference or invalid child IDs before querying Supabase', async () => {
+      const fromSpy = vi.spyOn(supabase, 'from');
+
+      await expect(service.syncDocumentRelations(10, [10])).rejects.toThrow(
+        'Un documento no puede asociarse consigo mismo.',
+      );
+      await expect(service.syncDocumentRelations(10, [-2])).rejects.toThrow(
+        'Uno de los documentos hijos no es válido.',
+      );
+      expect(fromSpy).not.toHaveBeenCalled();
+    });
+
+    it('should translate PostgreSQL 23505 (duplicate) and 23514 (self-ref / cycle) errors into Spanish', async () => {
+      const makeSingleError = (error: { code: string; message: string }) => {
+        const single = vi.fn().mockResolvedValueOnce({ data: null, error });
+        return {
+          insert: vi.fn().mockReturnValue({
+            select: vi.fn().mockReturnValue({ single }),
+          }),
+        } as unknown as ReturnType<typeof supabase.from>;
+      };
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy.mockReturnValueOnce(
+        makeSingleError({
+          code: '23505',
+          message: 'duplicate key value violates unique constraint "uq_document_relations_pair"',
+        }),
+      );
+      await expect(service.addDocumentRelation(1, 2)).rejects.toThrow(
+        'Esta asociación entre los documentos ya existe.',
+      );
+
+      fromSpy.mockReturnValueOnce(
+        makeSingleError({
+          code: '23514',
+          message: 'Circular document relation detected for ancestor',
+        }),
+      );
+      await expect(service.addDocumentRelation(1, 2)).rejects.toThrow(
+        'No se puede crear la asociación porque generaría una referencia circular en la jerarquía documental.',
+      );
+
+      fromSpy.mockReturnValueOnce(
+        makeSingleError({
+          code: '23514',
+          message: 'new row violates check constraint "chk_document_relations_no_self_ref"',
+        }),
+      );
+      await expect(service.addDocumentRelation(1, 2)).rejects.toThrow(
+        'Un documento no puede asociarse consigo mismo.',
+      );
+    });
+
+    it('should translate PostgreSQL 42501 (RLS permission denied) errors into Spanish', async () => {
+      const single = vi.fn().mockResolvedValueOnce({
+        data: null,
+        error: {
+          code: '42501',
+          message: 'new row violates row-level security policy for table "document_relations"',
+        },
+      });
+      vi.spyOn(supabase, 'from').mockReturnValueOnce({
+        insert: vi.fn().mockReturnValue({
+          select: vi.fn().mockReturnValue({ single }),
+        }),
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.addDocumentRelation(1, 2)).rejects.toThrow(
+        'No tienes permisos suficientes para administrar las relaciones de este documento.',
+      );
+    });
+
+    it('createDocument() should call inheritDocumentRelations() on new version and return inserted ID', async () => {
+      const insertSingleMock = vi.fn().mockResolvedValueOnce({ data: { id: 25 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
+      const mockQueryBuilder = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValueOnce({ data: [{ id: 12, version: 0 }], error: null }),
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
+      };
+
+      const outgoingEqMock = vi.fn().mockResolvedValueOnce({
+        data: [{ child_document_id: 90, relation_type: 'CHILD_DOCUMENT' }],
+        error: null,
+      });
+      const incomingEqMock = vi.fn().mockResolvedValueOnce({ data: [], error: null });
+      const relInsertMock = vi.fn().mockResolvedValueOnce({ error: null });
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({ eq: outgoingEqMock }),
+        } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({ eq: incomingEqMock }),
+        } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ insert: relInsertMock } as unknown as ReturnType<typeof supabase.from>);
+
+      vi.spyOn(supabase.storage, 'from').mockReturnValueOnce({
+        upload: vi.fn().mockResolvedValueOnce({ error: null }),
+        getPublicUrl: vi.fn().mockReturnValueOnce({
+          data: { publicUrl: 'https://example.com/PE-02_v01.pdf' },
+        }),
+      } as unknown as ReturnType<typeof supabase.storage.from>);
+
+      const inheritSpy = vi.spyOn(service, 'inheritDocumentRelations');
+      const file = new File(['pdf'], 'pe02.pdf', { type: 'application/pdf' });
+
+      const newId = await service.createDocument(file, {
+        title: 'Procedimiento',
+        code: 'PE-02',
+        process_area: 'quimica_clinica',
+      });
+
+      expect(newId).toBe(25);
+      expect(inheritSpy).toHaveBeenCalledWith(12, 25);
+      expect(relInsertMock).toHaveBeenCalledWith([
+        {
+          parent_document_id: 25,
+          child_document_id: 90,
+          relation_type: 'CHILD_DOCUMENT',
+        },
+      ]);
+    });
+
+    it('inheritDocumentRelations() should copy incoming links only from active (non-OBSOLETE / non-DISCONTINUED) parents', async () => {
+      const outgoingEqMock = vi.fn().mockResolvedValueOnce({ data: [], error: null });
+      const incomingEqMock = vi.fn().mockResolvedValueOnce({
+        data: [
+          {
+            parent_document_id: 1,
+            relation_type: 'CHILD_DOCUMENT',
+            parent_document: { status: 'APPROVED' },
+          },
+          {
+            parent_document_id: 2,
+            relation_type: 'CHILD_DOCUMENT',
+            parent_document: { status: 'OBSOLETE' },
+          },
+          {
+            parent_document_id: 3,
+            relation_type: 'CHILD_DOCUMENT',
+            parent_document: { status: 'DISCONTINUED' },
+          },
+          {
+            parent_document_id: 4,
+            relation_type: 'RECORD',
+            parent_document: [{ status: 'DRAFT' }],
+          },
+        ],
+        error: null,
+      });
+      const relInsertMock = vi.fn().mockResolvedValueOnce({ error: null });
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({ eq: outgoingEqMock }),
+        } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          select: vi.fn().mockReturnValue({ eq: incomingEqMock }),
+        } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ insert: relInsertMock } as unknown as ReturnType<typeof supabase.from>);
+
+      const inheritedCount = await service.inheritDocumentRelations(50, 51);
+
+      expect(inheritedCount).toBe(2);
+      expect(relInsertMock).toHaveBeenCalledWith([
+        { parent_document_id: 1, child_document_id: 51, relation_type: 'CHILD_DOCUMENT' },
+        { parent_document_id: 4, child_document_id: 51, relation_type: 'RECORD' },
+      ]);
+    });
+
+    it('createDocument() should succeed and return inserted ID even if inheritDocumentRelations() fails', async () => {
+      const consoleErrorSpy = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      const insertSingleMock = vi.fn().mockResolvedValueOnce({ data: { id: 30 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
+      const mockQueryBuilder = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValueOnce({ data: [{ id: 19, version: 0 }], error: null }),
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
+      };
+
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce(mockQueryBuilder as unknown as ReturnType<typeof supabase.from>);
+
+      vi.spyOn(supabase.storage, 'from').mockReturnValueOnce({
+        upload: vi.fn().mockResolvedValueOnce({ error: null }),
+        getPublicUrl: vi.fn().mockReturnValueOnce({
+          data: { publicUrl: 'https://example.com/PE-04_v01.pdf' },
+        }),
+      } as unknown as ReturnType<typeof supabase.storage.from>);
+
+      vi.spyOn(service, 'inheritDocumentRelations').mockRejectedValueOnce(
+        new Error('Inheritance error'),
+      );
+
+      const file = new File(['pdf'], 'pe04.pdf', { type: 'application/pdf' });
+      const newId = await service.createDocument(file, {
+        title: 'Procedimiento 4',
+        code: 'PE-04',
+      });
+
+      expect(newId).toBe(30);
+      expect(consoleErrorSpy).toHaveBeenCalled();
+    });
+  });
 });
