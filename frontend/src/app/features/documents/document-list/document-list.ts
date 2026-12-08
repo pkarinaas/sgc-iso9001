@@ -50,10 +50,12 @@ import { AuthService } from '../../../core/services/auth.service';
 import { DocumentService } from '../../../core/services/document.service';
 import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
+import { RelatedDocumentsSubtableComponent } from './related-documents-subtable.component';
 import type {
   Document,
   DocumentStatus,
   DriveSyncSnapshot,
+  RelatedDocumentSummary,
 } from '../../../core/models/document.model';
 import type { Process } from '../../../core/models/process.model';
 
@@ -127,6 +129,7 @@ export interface RelatedDocumentOption {
     SharedModule,
     NgxExtendedPdfViewerModule,
     DocumentHistoryDrawerComponent,
+    RelatedDocumentsSubtableComponent,
   ],
   providers: [MessageService, ConfirmationService],
 })
@@ -239,6 +242,9 @@ export class DocumentListComponent implements OnInit {
 
   /** Controls the visibility of the PDF viewer dialog modal. */
   isPdfViewerVisible = false;
+
+  /** Map of expanded parent document IDs (`dataKey="id"`) in the repository table. */
+  expandedRows: Record<string, boolean> = {};
 
   /** True while the temporary signed URL is being generated. */
   isLoadingPdf = false;
@@ -764,6 +770,52 @@ export class DocumentListComponent implements OnInit {
     this.isPdfViewerVisible = false;
     this.currentPdfUrl = null;
     this.cdr.markForCheck();
+  }
+
+  /** Returns the number of child documents linked to a parent document row. */
+  getChildCount(doc: Document): number {
+    return doc.child_documents?.length ?? 0;
+  }
+
+  /** Builds a localized Spanish tooltip and ARIA label for row expansion toggles. */
+  getExpandTooltip(doc: Document): string {
+    const count = this.getChildCount(doc);
+    return count === 1 ? 'Ver 1 documento asociado' : `Ver ${count} documentos asociados`;
+  }
+
+  /**
+   * Opens the secure PDF viewer for an expanded child document by resolving
+   * its full `Document` entry from `documentService.documents()`.
+   *
+   * @param child - Summary entry from the expanded subtable.
+   */
+  async openRelatedDocumentPdf(child: RelatedDocumentSummary): Promise<void> {
+    const fullDoc = this.documentService
+      .documents()
+      .find((doc) => String(doc.id) === String(child.id));
+
+    if (!fullDoc) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Documento no disponible',
+        detail:
+          'No se encontró el documento asociado en el repositorio actual o no tienes permisos para abrirlo.',
+        life: 5000,
+      });
+      return;
+    }
+
+    if (!fullDoc.file_url) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Archivo no disponible',
+        detail: 'El documento asociado no tiene un archivo PDF disponible para visualizar.',
+        life: 5000,
+      });
+      return;
+    }
+
+    await this.openPdfViewer(fullDoc);
   }
 
   // PDF Viewer security event listeners

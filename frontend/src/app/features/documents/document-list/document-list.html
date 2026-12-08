@@ -65,6 +65,8 @@
 
     <p-table
       #dt
+      dataKey="id"
+      [expandedRowKeys]="expandedRows"
       [value]="displayedDocuments"
       [loading]="documentService.loading()"
       [paginator]="true"
@@ -161,6 +163,10 @@
       <!-- Column headers -->
       <ng-template #header>
         <tr>
+          <th
+            style="width: 2.75rem; min-width: 2.75rem; text-align: center"
+            aria-label="Documentos asociados"
+          ></th>
           <th pSortableColumn="code" class="col-code">
             <span class="th-sort-content">Código <p-sort-icon field="code" /></span>
           </th>
@@ -180,8 +186,32 @@
       </ng-template>
 
       <!-- Row body -->
-      <ng-template #body let-doc let-rowIndex="rowIndex">
+      <ng-template #body let-doc let-rowIndex="rowIndex" let-expanded="expanded">
         <tr>
+          <!-- Child documents expander -->
+          <td style="width: 2.75rem; text-align: center; padding: 0.5rem 0.25rem">
+            @if (getChildCount(doc) > 0) {
+              <button
+                [id]="'btn-expand-' + doc.id"
+                type="button"
+                pButton
+                [pRowToggler]="doc"
+                class="p-button-text p-button-rounded p-button-sm"
+                [style.color]="
+                  expanded ? 'var(--p-primary-color, #881337)' : 'var(--p-text-muted-color, #64748b)'
+                "
+                style="padding: 0.25rem 0.35rem; gap: 0.2rem"
+                [pTooltip]="getExpandTooltip(doc)"
+                tooltipPosition="top"
+                [attr.aria-label]="getExpandTooltip(doc)"
+                [attr.aria-expanded]="expanded"
+              >
+                <i [class]="expanded ? 'pi pi-chevron-down' : 'pi pi-chevron-right'"></i>
+                <span style="font-size: 0.72rem; font-weight: 600">{{ getChildCount(doc) }}</span>
+              </button>
+            }
+          </td>
+
           <!-- Code -->
           <td>
             <span class="doc-code">{{ doc.code }}</span>
@@ -409,10 +439,24 @@
         </tr>
       </ng-template>
 
+      <!-- Expanded row: associated child documents -->
+      <ng-template #expandedrow let-doc>
+        <tr>
+          <td colspan="8" style="padding: 0.5rem 0.75rem; background: transparent">
+            <app-related-documents-subtable
+              [children]="doc.child_documents ?? []"
+              [loadingPdfId]="loadingPdfId"
+              [isLoadingPdf]="isLoadingPdf"
+              (openPdf)="openRelatedDocumentPdf($event)"
+            />
+          </td>
+        </tr>
+      </ng-template>
+
       <!-- ── Empty message ── -->
       <ng-template #emptymessage>
         <tr>
-          <td colspan="7" class="doc-list-empty">
+          <td colspan="8" class="doc-list-empty">
             <i class="pi pi-folder-open doc-list-empty__icon"></i>
             <p>No se encontraron documentos con los filtros seleccionados.</p>
           </td>

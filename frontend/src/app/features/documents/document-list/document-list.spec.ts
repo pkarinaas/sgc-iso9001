@@ -1670,7 +1670,7 @@ describe('DocumentListComponent', () => {
     });
 
     describe('Google Drive Backup Status & Manual Retry', () => {
-      it('should render "Respaldo" column header immediately before "Acciones" and use colspan 7 on empty table', () => {
+      it('should render "Respaldo" column header immediately before "Acciones" and use colspan 8 on empty table', () => {
         mockDocumentService.documents.set([]);
         fixture.detectChanges();
 
@@ -1685,7 +1685,7 @@ describe('DocumentListComponent', () => {
         expect(actionsIndex).toBe(backupIndex + 1);
 
         const emptyCell = fixture.nativeElement.querySelector('.doc-list-empty') as HTMLElement | null;
-        expect(emptyCell?.getAttribute('colspan')).toBe('7');
+        expect(emptyCell?.getAttribute('colspan')).toBe('8');
       });
 
       it('should display a muted dash for DRAFT and REVIEWED documents', () => {
