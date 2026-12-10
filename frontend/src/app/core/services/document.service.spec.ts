@@ -1440,4 +1440,417 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       expect(consoleErrorSpy).toHaveBeenCalled();
     });
   });
+
+  describe('DOCX Google Docs Import & Delete Hardening', () => {
+
+    it('importDocxToGoogleDocs() builds FormData with file, title, code, process_area, version, invokes Edge Function with Bearer JWT, and returns normalized response', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValueOnce({
+        data: { session: { access_token: 'jwt-abc' } },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      const invokeSpy = vi.fn().mockResolvedValueOnce({
+        data: {
+          google_doc_id: 'gdoc-777',
+          google_doc_url: 'https://docs.google.com/document/d/gdoc-777/edit',
+          drive_file_name: '[PE-10] Borrador DOCX (v01) - Borrador',
+          permission_mode: 'user',
+          permissions_applied: 2,
+          warnings: ['Permiso pendiente para revisor@lab.com'],
+        },
+        error: null,
+      });
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      const docxFile = new File(['PK\u0003\u0004content'], 'procedimiento.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      const result = await service.importDocxToGoogleDocs({
+        file: docxFile,
+        title: '  Procedimiento Analítico  ',
+        code: ' PE-10 ',
+        process_area: ' quimica_clinica ',
+        version: 1,
+      });
+
+      expect(result).toEqual({
+        google_doc_id: 'gdoc-777',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-777/edit',
+        drive_file_name: '[PE-10] Borrador DOCX (v01) - Borrador',
+        permission_mode: 'user',
+        permissions_applied: 2,
+        warnings: ['Permiso pendiente para revisor@lab.com'],
+      });
+
+      expect(invokeSpy).toHaveBeenCalledTimes(1);
+      const [fnName, invokeOptions] = invokeSpy.mock.calls[0];
+      expect(fnName).toBe('import-docx-to-google-docs');
+      expect(invokeOptions?.headers).toEqual({ Authorization: 'Bearer jwt-abc' });
+      const formBody = invokeOptions?.body as FormData;
+      expect(formBody instanceof FormData).toBe(true);
+      expect(formBody.get('title')).toBe('Procedimiento Analítico');
+      expect(formBody.get('code')).toBe('PE-10');
+      expect(formBody.get('process_area')).toBe('quimica_clinica');
+      expect(formBody.get('version')).toBe('1');
+      const sentFile = formBody.get('file') as File;
+      expect(sentFile.name).toBe('procedimiento.docx');
+    });
+
+    it('importDocxToGoogleDocs() throws Spanish session error when active session is missing', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValueOnce({
+        data: { session: null },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+      const invokeSpy = vi.fn();
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      const docxFile = new File(['PK\u0003\u0004'], 'borrador.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      await expect(
+        service.importDocxToGoogleDocs({
+          file: docxFile,
+          title: 'Sin Sesión',
+          process_area: 'quimica_clinica',
+        }),
+      ).rejects.toThrow('Tu sesión expiró. Iniciá sesión nuevamente para importar borradores .docx.');
+      expect(invokeSpy).not.toHaveBeenCalled();
+    });
+
+    it('importDocxToGoogleDocs() extracts Spanish error from FunctionsHttpError JSON body and maps network failures to Spanish', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({
+        data: { session: { access_token: 'jwt-abc' } },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      const errorResponse = new Response(
+        JSON.stringify({
+          error: 'El archivo no posee una firma binaria .docx válida y no puede importarse.',
+          code: 'INVALID_DOCX_SIGNATURE',
+        }),
+        { status: 400, headers: { 'Content-Type': 'application/json' } },
+      );
+
+      const invokeSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: null,
+          error: {
+            name: 'FunctionsHttpError',
+            message: 'Edge Function returned a non-2xx status code',
+            context: errorResponse,
+          },
+        })
+        .mockResolvedValueOnce({
+          data: null,
+          error: {
+            name: 'FunctionsFetchError',
+            message: 'Failed to fetch',
+          },
+        });
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      const docxFile = new File(['bad'], 'falso.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      await expect(
+        service.importDocxToGoogleDocs({
+          file: docxFile,
+          title: 'Inválido',
+          process_area: 'quimica_clinica',
+        }),
+      ).rejects.toThrow('El archivo no posee una firma binaria .docx válida y no puede importarse.');
+
+      await expect(
+        service.importDocxToGoogleDocs({
+          file: docxFile,
+          title: 'Red Caída',
+          process_area: 'quimica_clinica',
+        }),
+      ).rejects.toThrow(
+        'No se pudo conectar con el servicio de Google Docs. Verificá tu conexión e intentá nuevamente.',
+      );
+    });
+
+    it('createDocument() with .docx invokes importDocxToGoogleDocs() before DB insert and persists source_format DOCX with null file_url', async () => {
+      const importSpy = vi.spyOn(service, 'importDocxToGoogleDocs').mockResolvedValueOnce({
+        google_doc_id: 'gdoc-900',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-900/edit',
+        drive_file_name: '[PE-15] Instructivo (v00) - Borrador',
+        permission_mode: 'user',
+        permissions_applied: 1,
+        warnings: ['Advertencia menor de Drive'],
+      });
+      const storageSpy = vi.spyOn(supabase.storage, 'from');
+
+      const insertSingleMock = vi.fn().mockResolvedValueOnce({ data: { id: 91 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
+      const versionLimitMock = vi.fn().mockResolvedValueOnce({ data: [], error: null });
+      const mockQueryBuilder = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: versionLimitMock,
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
+      };
+
+      vi.spyOn(supabase, 'from').mockReturnValue(
+        mockQueryBuilder as unknown as ReturnType<typeof supabase.from>,
+      );
+
+      const steps: string[] = [];
+      let receivedWarnings: string[] = [];
+      const docxFile = new File(['PK\u0003\u0004'], 'instructivo.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      const createdId = await service.createDocument(
+        docxFile,
+        {
+          title: 'Instructivo Operativo',
+          code: 'PE-15',
+          process_area: 'quimica_clinica',
+        },
+        {
+          onProgressStep: (step) => steps.push(step),
+          onImportWarnings: (warnings) => {
+            receivedWarnings = warnings;
+          },
+        },
+      );
+
+      expect(createdId).toBe(91);
+      expect(storageSpy).not.toHaveBeenCalled();
+      expect(importSpy).toHaveBeenCalledWith({
+        file: docxFile,
+        title: 'Instructivo Operativo',
+        code: 'PE-15',
+        process_area: 'quimica_clinica',
+        version: 0,
+      });
+      expect(mockQueryBuilder.insert).toHaveBeenCalledWith({
+        title: 'Instructivo Operativo',
+        code: 'PE-15',
+        version: 0,
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-900',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-900/edit',
+      });
+      expect(steps).toEqual([
+        'Convirtiendo borrador .docx a Google Docs...',
+        'Guardando registro del documento...',
+      ]);
+      expect(receivedWarnings).toEqual(['Advertencia menor de Drive']);
+    });
+
+    it('createDocument() with .docx does NOT insert into public.documents when importDocxToGoogleDocs() fails', async () => {
+      vi.spyOn(service, 'importDocxToGoogleDocs').mockRejectedValueOnce(
+        new Error('No se pudo subir y convertir el borrador .docx a Google Docs.'),
+      );
+
+      const insertSpy = vi.fn();
+      const mockQueryBuilder = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValueOnce({ data: [], error: null }),
+        insert: insertSpy,
+      };
+      vi.spyOn(supabase, 'from').mockReturnValue(
+        mockQueryBuilder as unknown as ReturnType<typeof supabase.from>,
+      );
+
+      const docxFile = new File(['PK\u0003\u0004'], 'fallo.docx', {
+        type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+      });
+
+      await expect(
+        service.createDocument(docxFile, {
+          title: 'Borrador Fallido',
+          code: 'PE-16',
+          process_area: 'quimica_clinica',
+        }),
+      ).rejects.toThrow('No se pudo subir y convertir el borrador .docx a Google Docs.');
+
+      expect(insertSpy).not.toHaveBeenCalled();
+    });
+
+    it('createDocument() with .pdf uploads to sgc-files Storage and inserts source_format PDF with non-null file_url', async () => {
+      const insertSingleMock = vi.fn().mockResolvedValueOnce({ data: { id: 92 }, error: null });
+      const insertSelectMock = vi.fn().mockReturnValue({ single: insertSingleMock });
+      const mockQueryBuilder = {
+        select: vi.fn().mockReturnThis(),
+        eq: vi.fn().mockReturnThis(),
+        order: vi.fn().mockReturnThis(),
+        limit: vi.fn().mockResolvedValueOnce({ data: [], error: null }),
+        insert: vi.fn().mockReturnValue({ select: insertSelectMock }),
+      };
+      vi.spyOn(supabase, 'from').mockReturnValue(
+        mockQueryBuilder as unknown as ReturnType<typeof supabase.from>,
+      );
+
+      const uploadMock = vi.fn().mockResolvedValueOnce({ error: null });
+      vi.spyOn(supabase.storage, 'from').mockReturnValue({
+        upload: uploadMock,
+        getPublicUrl: vi.fn().mockReturnValue({
+          data: { publicUrl: 'https://storage.supabase.com/sgc-files/PE-17_Guia_v00.pdf' },
+        }),
+      } as unknown as ReturnType<typeof supabase.storage.from>);
+
+      const pdfFile = new File(['%PDF-1.7'], 'guia.pdf', { type: 'application/pdf' });
+      const id = await service.createDocument(pdfFile, {
+        title: 'Guia',
+        code: 'PE-17',
+        process_area: 'calidad',
+      });
+
+      expect(id).toBe(92);
+      expect(uploadMock).toHaveBeenCalledWith('PE-17_Guia_v00.pdf', pdfFile, { upsert: true });
+      expect(mockQueryBuilder.insert).toHaveBeenCalledWith({
+        title: 'Guia',
+        code: 'PE-17',
+        version: 0,
+        process_area: 'calidad',
+        file_url: 'https://storage.supabase.com/sgc-files/PE-17_Guia_v00.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+      });
+    });
+
+    it('deleteDocument() skips Storage removal when file_url is null (DOCX draft) and removes Storage object when file_url is present (PDF)', async () => {
+      const docxDraft: Document = {
+        id: '301',
+        code: 'PE-DOCX-01',
+        title: 'Borrador DOCX',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-301',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-301/edit',
+        creator_id: 'user-1',
+        created_at: '',
+        updated_at: '',
+      };
+      const pdfDraft: Document = {
+        ...docxDraft,
+        id: '302',
+        code: 'PE-PDF-01',
+        title: 'Borrador PDF',
+        file_url: 'https://project.supabase.co/storage/v1/object/public/sgc-files/PE-PDF-01_v00.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+      };
+
+      const loadSelectMock = vi.fn().mockReturnValue({
+        order: vi.fn().mockResolvedValueOnce({ data: [docxDraft, pdfDraft], error: null }),
+      });
+      const eqDeleteMock = vi.fn().mockResolvedValue({ error: null });
+      const deleteMock = vi.fn().mockReturnValue({ eq: eqDeleteMock });
+
+      vi.spyOn(supabase, 'from')
+        .mockReturnValueOnce({ select: loadSelectMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ delete: deleteMock } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({ delete: deleteMock } as unknown as ReturnType<typeof supabase.from>);
+
+      const removeMock = vi.fn().mockResolvedValue({ error: null });
+      const storageFromSpy = vi.spyOn(supabase.storage, 'from').mockReturnValue({
+        remove: removeMock,
+      } as unknown as ReturnType<typeof supabase.storage.from>);
+
+      await service.loadDocuments();
+
+      // Delete DOCX draft with file_url === null -> must NOT call storage.from(...).remove(...)
+      await service.deleteDocument('301');
+      expect(storageFromSpy).not.toHaveBeenCalled();
+
+      // Delete PDF draft with file_url -> must extract relative path and call remove
+      await service.deleteDocument('302');
+      expect(storageFromSpy).toHaveBeenCalledWith('sgc-files');
+      expect(removeMock).toHaveBeenCalledWith(['PE-PDF-01_v00.pdf']);
+    });
+
+    it('deleteDocument() maps 42501 / RLS errors to Spanish without raw SQL leakage', async () => {
+      vi.spyOn(supabase, 'from').mockReturnValue({
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockResolvedValueOnce({
+            error: {
+              code: '42501',
+              message: 'new row violates row-level security policy for table "documents"',
+            },
+          }),
+        }),
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.deleteDocument('10')).rejects.toThrow(
+        'No tienes permisos para eliminar este documento.',
+      );
+    });
+
+    it('deleteDocument() maps status control violation (23514) and audit_logs immutability errors to Spanish', async () => {
+      const fromSpy = vi.spyOn(supabase, 'from');
+      fromSpy
+        .mockReturnValueOnce({
+          delete: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({
+              error: {
+                code: '23514',
+                message:
+                  'ISO 9001 Control Violation: Documents in status APPROVED cannot be deleted. Only DRAFT or REVIEWED documents may be deleted.',
+              },
+            }),
+          }),
+        } as unknown as ReturnType<typeof supabase.from>)
+        .mockReturnValueOnce({
+          delete: vi.fn().mockReturnValue({
+            eq: vi.fn().mockResolvedValueOnce({
+              error: {
+                code: 'P0001',
+                message:
+                  'ISO 9001 Audit Violation: Records in audit_logs are immutable and cannot be updated or deleted.',
+              },
+            }),
+          }),
+        } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.deleteDocument('11')).rejects.toThrow(
+        'Solo se pueden eliminar documentos en estado Borrador o Revisado.',
+      );
+
+      await expect(service.deleteDocument('12')).rejects.toThrow(
+        'No se puede eliminar este documento porque tiene registros de auditoría o referencias protegidas.',
+      );
+    });
+
+    it('deleteDocument() maps unknown database errors to a clean Spanish fallback without English SQL text', async () => {
+      vi.spyOn(supabase, 'from').mockReturnValue({
+        delete: vi.fn().mockReturnValue({
+          eq: vi.fn().mockResolvedValueOnce({
+            error: {
+              code: 'XX000',
+              message: 'internal postgres unexpected state detail',
+            },
+          }),
+        }),
+      } as unknown as ReturnType<typeof supabase.from>);
+
+      await expect(service.deleteDocument('13')).rejects.toThrow(
+        'No se pudo eliminar el documento. Intenta nuevamente.',
+      );
+    });
+  });
 });

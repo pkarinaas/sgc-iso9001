@@ -2663,5 +2663,346 @@ describe('DocumentListComponent', () => {
         expect(leafRowReader?.['Documentos Asociados']).toBe('-');
       });
     });
+
+    describe('DOCX Draft Upload, Google Docs Editing & Format Badges', () => {
+      const docxDraftDoc: Document = {
+        id: '901',
+        code: 'PE-DOCX-901',
+        title: 'Procedimiento Colaborativo Borrador',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-901',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-901/edit',
+        creator_id: 'user-1',
+        created_at: '2026-12-09T10:00:00Z',
+        updated_at: '2026-12-09T10:00:00Z',
+      };
+
+      const docxReviewedDoc: Document = {
+        ...docxDraftDoc,
+        id: '902',
+        code: 'PE-DOCX-902',
+        title: 'Procedimiento Colaborativo Revisado',
+        status: 'REVIEWED',
+        google_doc_id: 'gdoc-902',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-902/edit',
+      };
+
+      const docxApprovedDoc: Document = {
+        ...docxDraftDoc,
+        id: '903',
+        code: 'PE-DOCX-903',
+        title: 'Procedimiento Colaborativo Aprobado',
+        status: 'APPROVED',
+        file_url: 'https://storage.supabase.com/sgc-files/PE-DOCX-903.pdf',
+      };
+
+      const pdfDraftDoc: Document = {
+        id: '904',
+        code: 'PE-PDF-904',
+        title: 'Procedimiento Estático PDF',
+        version: 1,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/PE-PDF-904.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'user-1',
+        created_at: '2026-12-09T10:00:00Z',
+        updated_at: '2026-12-09T10:00:00Z',
+      };
+
+      it('onFileSelect() accepts valid .docx and .pdf files and updates selectedUploadFormat', () => {
+        const docxFile = new File(['PK\u0003\u0004'], 'borrador.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+
+        component.openUploadDialog();
+        component.onFileSelect({ files: [docxFile] });
+
+        expect(component.selectedUploadFormat()).toBe('DOCX');
+        expect(component.fileValidationError()).toBeNull();
+        expect(component.documentForm.controls.file.value).toBe(docxFile);
+        expect(component.documentForm.controls.file.valid).toBe(true);
+
+        const pdfFile = new File(['%PDF-1.7'], 'manual.pdf', { type: 'application/pdf' });
+        component.onFileSelect({ files: [pdfFile] });
+
+        expect(component.selectedUploadFormat()).toBe('PDF');
+        expect(component.fileValidationError()).toBeNull();
+        expect(component.documentForm.controls.file.value).toBe(pdfFile);
+        expect(component.documentForm.controls.file.valid).toBe(true);
+      });
+
+      it('onFileSelect() rejects unsupported extension (.txt) and files > 10 MB with Spanish inline errors', () => {
+        component.openUploadDialog();
+
+        const txtFile = new File(['plain text'], 'notas.txt', { type: 'text/plain' });
+        component.onFileSelect({ files: [txtFile] });
+
+        expect(component.selectedUploadFormat()).toBeNull();
+        expect(component.documentForm.controls.file.value).toBeNull();
+        expect(component.fileValidationError()).toBe(
+          'Formato no permitido. Seleccioná un archivo PDF (.pdf) o Word (.docx).',
+        );
+
+        const oversizedDocx = new File(
+          [new ArrayBuffer(10 * 1024 * 1024 + 512)],
+          'pesado.docx',
+          {
+            type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+          },
+        );
+        component.onFileSelect({ files: [oversizedDocx] });
+
+        expect(component.selectedUploadFormat()).toBeNull();
+        expect(component.documentForm.controls.file.value).toBeNull();
+        expect(component.fileValidationError()).toBe(
+          'El archivo supera el límite máximo permitido de 10 MB.',
+        );
+      });
+
+      it('upload modal renders the Google Docs conversion info notice only when a .docx file is selected', () => {
+        component.openUploadDialog();
+        fixture.detectChanges();
+
+        expect(document.body.textContent).not.toContain(
+          'Este archivo Word se convertirá automáticamente en un borrador editable de Google Docs.',
+        );
+
+        const docxFile = new File(['PK\u0003\u0004'], 'borrador.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        component.onFileSelect({ files: [docxFile] });
+        fixture.detectChanges();
+
+        expect(document.body.textContent).toContain(
+          'Este archivo Word se convertirá automáticamente en un borrador editable de Google Docs.',
+        );
+
+        const pdfFile = new File(['%PDF-1.7'], 'manual.pdf', { type: 'application/pdf' });
+        component.onFileSelect({ files: [pdfFile] });
+        fixture.detectChanges();
+
+        expect(document.body.textContent).not.toContain(
+          'Este archivo Word se convertirá automáticamente en un borrador editable de Google Docs.',
+        );
+      });
+
+      it('saveDocument() keeps upload modal open with preserved inputs and shows Spanish error toast when .docx conversion fails', async () => {
+        mockDocumentService.createDocument.mockRejectedValueOnce(
+          new Error('No se pudo autenticar con Google Drive para convertir el documento.'),
+        );
+        vi.mocked(mockMessageService.add).mockClear();
+
+        const docxFile = new File(['PK\u0003\u0004'], 'borrador.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        component.openUploadDialog();
+        component.documentForm.patchValue({
+          title: 'Instructivo Crítico',
+          code: 'INS-CRIT-01',
+          process_area: 'quimica_clinica',
+        });
+        component.onFileSelect({ files: [docxFile] });
+
+        await component.saveDocument();
+
+        expect(component.isDialogVisible).toBe(true);
+        expect(component.isSubmitting).toBe(false);
+        expect(component.documentForm.controls.title.value).toBe('Instructivo Crítico');
+        expect(component.documentForm.controls.code.value).toBe('INS-CRIT-01');
+        expect(component.documentForm.controls.file.value).toBe(docxFile);
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error al guardar',
+            detail: 'No se pudo autenticar con Google Drive para convertir el documento.',
+          }),
+        );
+      });
+
+      it('saveDocument() shows .docx success toast and secondary warning toast when import warnings are emitted', async () => {
+        mockDocumentService.createDocument.mockImplementationOnce(
+          async (
+            _file: File,
+            _meta: Partial<Document>,
+            options?: {
+              onProgressStep?: (msg: string) => void;
+              onImportWarnings?: (warnings: string[]) => void;
+            },
+          ) => {
+            options?.onProgressStep?.('Convirtiendo borrador .docx a Google Docs...');
+            options?.onImportWarnings?.(['No se pudo asignar permiso a revisor@lab.com.']);
+            return 950;
+          },
+        );
+        vi.mocked(mockMessageService.add).mockClear();
+
+        const docxFile = new File(['PK\u0003\u0004'], 'borrador.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        component.openUploadDialog();
+        component.documentForm.patchValue({
+          title: 'Instructivo Nuevo',
+          code: 'INS-NEW-01',
+          process_area: 'quimica_clinica',
+        });
+        component.onFileSelect({ files: [docxFile] });
+
+        await component.saveDocument();
+
+        expect(component.isDialogVisible).toBe(false);
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'success',
+            summary: 'Documento guardado',
+            detail: 'Borrador .docx importado a Google Docs correctamente.',
+          }),
+        );
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'warn',
+            summary: 'Advertencia de permisos en Google Docs',
+            detail: 'No se pudo asignar permiso a revisor@lab.com.',
+          }),
+        );
+      });
+
+      it('canEditGoogleDoc() returns true for DOCX drafts in DRAFT and REVIEWED for ADMIN, EDITOR, REVIEWER, and APPROVER', () => {
+        for (const role of ['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER']) {
+          expect(component.canEditGoogleDoc(docxDraftDoc, role)).toBe(true);
+          expect(component.canEditGoogleDoc(docxReviewedDoc, role)).toBe(true);
+        }
+      });
+
+      it('canEditGoogleDoc() returns false for READER-only users across all states', () => {
+        expect(component.canEditGoogleDoc(docxDraftDoc, ['READER'])).toBe(false);
+        expect(component.canEditGoogleDoc(docxReviewedDoc, ['READER'])).toBe(false);
+        expect(component.canEditGoogleDoc(docxApprovedDoc, ['READER'])).toBe(false);
+      });
+
+      it('canEditGoogleDoc() returns false for APPROVED, OBSOLETE, DISCONTINUED, PDF documents, and missing google_doc_url', () => {
+        expect(component.canEditGoogleDoc(docxApprovedDoc, 'ADMIN')).toBe(false);
+        expect(
+          component.canEditGoogleDoc({ ...docxDraftDoc, status: 'OBSOLETE' }, 'ADMIN'),
+        ).toBe(false);
+        expect(
+          component.canEditGoogleDoc({ ...docxDraftDoc, status: 'DISCONTINUED' }, 'ADMIN'),
+        ).toBe(false);
+        expect(component.canEditGoogleDoc(pdfDraftDoc, 'ADMIN')).toBe(false);
+        expect(
+          component.canEditGoogleDoc({ ...docxDraftDoc, google_doc_url: null }, 'ADMIN'),
+        ).toBe(false);
+        expect(
+          component.canEditGoogleDoc({ ...docxDraftDoc, google_doc_url: '   ' }, 'ADMIN'),
+        ).toBe(false);
+      });
+
+      it('openGoogleDoc() opens valid https://docs.google.com/ URL in new tab with noopener,noreferrer when authorized', () => {
+        component.currentUserRole = 'EDITOR';
+        const windowOpenSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+
+        try {
+          component.openGoogleDoc(docxDraftDoc);
+          expect(windowOpenSpy).toHaveBeenCalledWith(
+            'https://docs.google.com/document/d/gdoc-901/edit',
+            '_blank',
+            'noopener,noreferrer',
+          );
+        } finally {
+          windowOpenSpy.mockRestore();
+        }
+      });
+
+      it('openGoogleDoc() blocks window.open and shows Spanish warning toast for unauthorized role or invalid URL', () => {
+        const windowOpenSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+        vi.mocked(mockMessageService.add).mockClear();
+
+        try {
+          component.currentUserRoles = ['READER'];
+          component.openGoogleDoc(docxDraftDoc);
+          expect(windowOpenSpy).not.toHaveBeenCalled();
+          expect(mockMessageService.add).toHaveBeenCalledWith(
+            expect.objectContaining({
+              severity: 'warn',
+              summary: 'Acceso no disponible',
+            }),
+          );
+
+          vi.mocked(mockMessageService.add).mockClear();
+          component.currentUserRole = 'ADMIN';
+          component.openGoogleDoc({
+            ...docxDraftDoc,
+            google_doc_url: 'https://evil.example.com/phishing',
+          });
+          expect(windowOpenSpy).not.toHaveBeenCalled();
+          expect(mockMessageService.add).toHaveBeenCalledWith(
+            expect.objectContaining({
+              severity: 'warn',
+              summary: 'Enlace no disponible',
+            }),
+          );
+        } finally {
+          windowOpenSpy.mockRestore();
+        }
+      });
+
+      it('template replaces pi-eye with #btn-edit-gdoc-<id> when canEditGoogleDoc() is true and keeps #btn-view-<id> otherwise', () => {
+        mockDocumentService.documents.set([docxDraftDoc, pdfDraftDoc]);
+        component.currentUserRole = 'EDITOR';
+        fixture.detectChanges();
+
+        const editGdocBtn = fixture.nativeElement.querySelector(
+          '#btn-edit-gdoc-' + docxDraftDoc.id,
+        ) as HTMLButtonElement | null;
+        const docxEyeBtn = fixture.nativeElement.querySelector(
+          '#btn-view-' + docxDraftDoc.id,
+        ) as HTMLButtonElement | null;
+        const pdfEyeBtn = fixture.nativeElement.querySelector(
+          '#btn-view-' + pdfDraftDoc.id,
+        ) as HTMLButtonElement | null;
+
+        expect(editGdocBtn).not.toBeNull();
+        expect(editGdocBtn?.querySelector('.pi-file-edit')).not.toBeNull();
+        expect(docxEyeBtn).toBeNull();
+        expect(pdfEyeBtn).not.toBeNull();
+        expect(pdfEyeBtn?.querySelector('.pi-eye')).not.toBeNull();
+
+        // READER sees only APPROVED docs and never sees #btn-edit-gdoc-*
+        mockDocumentService.documents.set([docxApprovedDoc]);
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(
+          fixture.nativeElement.querySelector('#btn-edit-gdoc-' + docxApprovedDoc.id),
+        ).toBeNull();
+      });
+
+      it('template renders DOCS micro-badge with pi-file-edit for DOCX documents and PDF micro-badge with pi-file-pdf for PDF documents', () => {
+        mockDocumentService.documents.set([docxDraftDoc, pdfDraftDoc]);
+        component.currentUserRole = 'ADMIN';
+        fixture.detectChanges();
+
+        const docxBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + docxDraftDoc.id,
+        ) as HTMLElement | null;
+        const pdfBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + pdfDraftDoc.id,
+        ) as HTMLElement | null;
+
+        expect(docxBadge).not.toBeNull();
+        expect(docxBadge?.textContent?.trim()).toBe('DOCS');
+        expect(docxBadge?.querySelector('.pi-file-edit')).not.toBeNull();
+
+        expect(pdfBadge).not.toBeNull();
+        expect(pdfBadge?.textContent?.trim()).toBe('PDF');
+        expect(pdfBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
+      });
+    });
   });
 });
