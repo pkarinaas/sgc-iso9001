@@ -202,18 +202,32 @@ export class DocumentService {
   // Data-writing methods
 
   /**
-   * Deletes a document from `public.documents` by its ID.
+   * Deletes a `DRAFT` or `REVIEWED` document from `public.documents` by its ID and
+   * removes its backing PDF object from Storage when `file_url` is present (skipping
+   * Storage cleanup safely for `.docx` drafts whose `file_url` is `null`).
    *
    * @param id - The ID of the document to delete.
-   * @throws Error message if DB deletion fails.
+   * @throws Error with a localized Spanish message if deletion fails or is blocked by RLS/triggers.
    */
   async deleteDocument(id: number | string): Promise<void> {
+    const existingDoc = this._documents().find((doc) => String(doc.id) === String(id));
+    const fileUrlToRemove = existingDoc?.file_url ?? null;
+
     const { error } = await supabase.from('documents').delete().eq('id', id);
 
     if (error) {
-      throw new Error(
-        `Error al eliminar el documento: ${this.translateDatabaseError(error.message)}`,
-      );
+      throw new Error(this.translateDeleteError(error));
+    }
+
+    if (fileUrlToRemove) {
+      const storagePath = this.extractFilePath(fileUrlToRemove);
+      if (storagePath) {
+        try {
+          await supabase.storage.from('sgc-files').remove([storagePath]);
+        } catch (storageError) {
+          console.error('Error removing deleted document PDF from storage:', storageError);
+        }
+      }
     }
   }
 
@@ -1504,6 +1518,63 @@ export class DocumentService {
     }
 
     return fallbackMessage;
+  }
+
+  /**
+   * Translates PostgreSQL / PostgREST deletion errors into localized Spanish messages,
+   * guaranteeing that raw English database exceptions never leak to the UI toast.
+   */
+  private translateDeleteError(error: PostgrestErrorLike): string {
+    const code = error.code?.trim() ?? '';
+    const message = error.message ?? '';
+    const lower = message.toLowerCase();
+
+    if (
+      code === '42501' ||
+      lower.includes('row-level security') ||
+      lower.includes('permission denied') ||
+      lower.includes('policy')
+    ) {
+      return 'No tienes permisos para eliminar este documento.';
+    }
+
+    if (
+      code === '23514' ||
+      lower.includes('only draft or reviewed') ||
+      lower.includes('cannot be deleted') ||
+      lower.includes('control violation') ||
+      lower.includes('terminal state') ||
+      lower.includes('discontinued') ||
+      lower.includes('approved') ||
+      lower.includes('obsolete')
+    ) {
+      return 'Solo se pueden eliminar documentos en estado Borrador o Revisado.';
+    }
+
+    if (
+      code === 'P0001' ||
+      code === '23503' ||
+      lower.includes('audit_logs') ||
+      lower.includes('immutable') ||
+      lower.includes('audit violation') ||
+      lower.includes('foreign key')
+    ) {
+      return 'No se puede eliminar este documento porque tiene registros de auditoría o referencias protegidas.';
+    }
+
+    if (lower.includes('jwt') || lower.includes('token') || lower.includes('expired')) {
+      return 'Tu sesión ha expirado. Por favor, inicia sesión nuevamente.';
+    }
+
+    if (
+      lower.includes('failed to fetch') ||
+      lower.includes('network') ||
+      lower.includes('timeout')
+    ) {
+      return 'Error de conexión con el servidor. Verifica tu conexión a internet e intenta nuevamente.';
+    }
+
+    return 'No se pudo eliminar el documento. Intenta nuevamente.';
   }
 
   /**

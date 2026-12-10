@@ -2001,7 +2001,7 @@ export class DocumentListComponent implements OnInit {
           await this.documentService.loadDocuments();
         } catch (error) {
           const message =
-            error instanceof Error ? error.message : 'Error al eliminar el documento.';
+            error instanceof Error ? error.message : 'No se pudo eliminar el documento. Intenta nuevamente.';
           this.messageService.add({
             severity: 'error',
             summary: 'Error',
@@ -2157,6 +2157,23 @@ export class DocumentListComponent implements OnInit {
       lower.includes('violates row-level security policy')
     ) {
       return 'No tienes permisos suficientes para realizar esta acción (política de seguridad).';
+    }
+    if (lower.includes('permission denied')) {
+      return 'No tienes permisos para eliminar este documento.';
+    }
+    if (
+      lower.includes('only draft or reviewed') ||
+      lower.includes('control violation') ||
+      lower.includes('cannot be deleted')
+    ) {
+      return 'Solo se pueden eliminar documentos en estado Borrador o Revisado.';
+    }
+    if (
+      lower.includes('audit_logs') ||
+      lower.includes('immutable') ||
+      lower.includes('audit violation')
+    ) {
+      return 'No se puede eliminar este documento porque tiene registros de auditoría o referencias protegidas.';
     }
     if (lower.includes('failed to fetch') || lower.includes('network')) {
       return 'Error de conexión con el servidor. Verifica tu conexión a internet.';
