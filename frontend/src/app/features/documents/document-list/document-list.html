@@ -224,9 +224,61 @@
           <!-- Title -->
           <td class="doc-title-cell">{{ doc.title }}</td>
 
-          <!-- Version -->
+          <!-- Version & Format -->
           <td>
-            <span class="doc-version">{{ formatVersion(doc.version) }}</span>
+            <div
+              style="
+                display: flex;
+                flex-direction: column;
+                align-items: flex-start;
+                gap: 0.25rem;
+              "
+            >
+              <span class="doc-version">{{ formatVersion(doc.version) }}</span>
+              @if (doc.source_format === 'DOCX') {
+                <span
+                  [id]="'badge-format-' + doc.id"
+                  style="
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.2rem;
+                    padding: 1px 6px;
+                    border-radius: 4px;
+                    font-size: 0.65rem;
+                    font-weight: 600;
+                    line-height: 1.3;
+                    letter-spacing: 0.02em;
+                    background: #eff6ff;
+                    color: #1d4ed8;
+                    border: 1px solid #bfdbfe;
+                  "
+                >
+                  <i class="pi pi-file-edit" style="font-size: 0.6rem" aria-hidden="true"></i>
+                  DOCS
+                </span>
+              } @else {
+                <span
+                  [id]="'badge-format-' + doc.id"
+                  style="
+                    display: inline-flex;
+                    align-items: center;
+                    gap: 0.2rem;
+                    padding: 1px 6px;
+                    border-radius: 4px;
+                    font-size: 0.65rem;
+                    font-weight: 600;
+                    line-height: 1.3;
+                    letter-spacing: 0.02em;
+                    background: #f8fafc;
+                    color: #64748b;
+                    border: 1px solid #e2e8f0;
+                  "
+                >
+                  <i class="pi pi-file-pdf" style="font-size: 0.6rem" aria-hidden="true"></i>
+                  PDF
+                </span>
+              }
+            </div>
           </td>
 
           <!-- Status badge -->
@@ -365,33 +417,57 @@
               }
 
               <!-- Download -->
-              <button
-                [id]="'btn-download-' + doc.id"
-                type="button"
-                pButton
-                class="p-button-secondary p-button-text p-button-rounded p-button-sm"
-                pTooltip="Descargar documento"
-                (click)="onDownload(doc)"
-                [disabled]="!doc.file_url || downloadingDocId === doc.id"
-              >
-                <i
-                  [class]="downloadingDocId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-download'"
-                ></i>
-              </button>
+              <span class="inline-flex" [pTooltip]="getDownloadTooltip(doc)" tooltipPosition="top">
+                <button
+                  [id]="'btn-download-' + doc.id"
+                  type="button"
+                  pButton
+                  class="p-button-secondary p-button-text p-button-rounded p-button-sm"
+                  [attr.aria-label]="getDownloadTooltip(doc)"
+                  (click)="onDownload(doc)"
+                  [disabled]="!doc.file_url || downloadingDocId === doc.id"
+                >
+                  <i
+                    [class]="
+                      downloadingDocId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-download'
+                    "
+                  ></i>
+                </button>
+              </span>
 
-              <!-- View -->
-              <button
-                [id]="'btn-view-' + doc.id"
-                [attr.data-tour]="rowIndex === 0 ? 'document-read-eye' : null"
-                type="button"
-                pButton
-                class="p-button-info p-button-text p-button-rounded p-button-sm"
-                pTooltip="Ver documento"
-                (click)="openPdfViewer(doc)"
-                [disabled]="!doc.file_url || isLoadingPdf"
-              >
-                <i [class]="loadingPdfId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-eye'"></i>
-              </button>
+              <!-- View PDF or Edit Draft in Google Docs (contextual slot) -->
+              @if (canEditGoogleDoc(doc)) {
+                <button
+                  [id]="'btn-edit-gdoc-' + doc.id"
+                  type="button"
+                  pButton
+                  class="p-button-text p-button-rounded p-button-sm"
+                  style="
+                    color: #2563eb;
+                    --p-button-text-primary-hover-background: #eff6ff;
+                    --p-button-text-primary-active-background: #dbeafe;
+                  "
+                  pTooltip="Editar borrador en Google Docs"
+                  tooltipPosition="top"
+                  aria-label="Editar borrador en Google Docs"
+                  (click)="openGoogleDoc(doc)"
+                >
+                  <i class="pi pi-file-edit" aria-hidden="true"></i>
+                </button>
+              } @else {
+                <button
+                  [id]="'btn-view-' + doc.id"
+                  [attr.data-tour]="rowIndex === 0 ? 'document-read-eye' : null"
+                  type="button"
+                  pButton
+                  class="p-button-info p-button-text p-button-rounded p-button-sm"
+                  pTooltip="Ver documento"
+                  (click)="openPdfViewer(doc)"
+                  [disabled]="!doc.file_url || isLoadingPdf"
+                >
+                  <i [class]="loadingPdfId === doc.id ? 'pi pi-spin pi-spinner' : 'pi pi-eye'"></i>
+                </button>
+              }
 
               <!-- Change Status (role-based) -->
               @if (canChangeStatus(doc)) {

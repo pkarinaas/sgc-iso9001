@@ -1714,6 +1714,76 @@ export class DocumentListComponent implements OnInit {
     return doc.status === 'APPROVED' && this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
   }
 
+  /**
+   * Determines whether the active user can open and edit an editable Google Docs draft.
+   * Requires `source_format === 'DOCX'`, a non-empty `google_doc_url`, status `'DRAFT'` or
+   * `'REVIEWED'`, and at least one management/workflow role (strictly excluding `READER`-only users).
+   */
+  canEditGoogleDoc(doc: Document, role?: string | readonly string[]): boolean {
+    if (doc.source_format !== 'DOCX') {
+      return false;
+    }
+    if (!doc.google_doc_url?.trim()) {
+      return false;
+    }
+    if (doc.status !== 'DRAFT' && doc.status !== 'REVIEWED') {
+      return false;
+    }
+    if (this.isReaderOnly(role)) {
+      return false;
+    }
+    return this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], role);
+  }
+
+  /**
+   * Opens an editable `.docx` Google Docs draft in a new secure tab (`noopener,noreferrer`)
+   * after re-validating role, workflow state, and Google Docs URL origin.
+   *
+   * @param doc - The controlled document row selected in the repository table.
+   */
+  openGoogleDoc(doc: Document): void {
+    if (!this.canEditGoogleDoc(doc)) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Acceso no disponible',
+        detail: 'No tienes permisos para editar este borrador en Google Docs.',
+        life: 5000,
+      });
+      return;
+    }
+
+    const url = doc.google_doc_url?.trim() ?? '';
+    if (!url.startsWith('https://docs.google.com/')) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Enlace no disponible',
+        detail: 'El enlace de Google Docs no es válido o no está disponible.',
+        life: 5000,
+      });
+      return;
+    }
+
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      this.messageService.add({
+        severity: 'error',
+        summary: 'Error al abrir Google Docs',
+        detail: 'No se pudo abrir el borrador en Google Docs. Verificá las ventanas emergentes.',
+        life: 5000,
+      });
+    }
+  }
+
+  /**
+   * Returns the contextual tooltip for the repository PDF download action button.
+   */
+  getDownloadTooltip(doc: Document): string {
+    return doc.source_format === 'DOCX' && !doc.file_url
+      ? 'Descarga PDF disponible al aprobar el documento'
+      : 'Descargar documento';
+  }
+
   // Google Drive backup status & retry helpers
 
   /**
