@@ -479,7 +479,8 @@
   [modal]="true"
   [style]="{ width: '450px' }"
   header="Subir Nuevo Documento"
-  [closable]="true"
+  [closable]="!isSubmitting"
+  [closeOnEscape]="!isSubmitting"
   (onHide)="closeUploadDialog()"
 >
   <form [formGroup]="documentForm" (ngSubmit)="saveDocument()" class="doc-dialog-form">
@@ -633,29 +634,76 @@
     <!-- Upload component -->
     <div class="doc-form-field">
       <label for="input-doc-file" class="doc-form-label">
-        Archivo PDF <span class="required-mark">*</span>
+        Archivo del documento (PDF o Word .docx) <span class="required-mark">*</span>
       </label>
       <p-fileupload
         #fileUpload
         id="input-doc-file"
         mode="basic"
-        chooseLabel="Seleccionar PDF"
-        accept="application/pdf"
-        [maxFileSize]="5242880"
-        invalidFileSizeMessageSummary="{0}: Tamaño de archivo no permitido."
-        invalidFileSizeMessageDetail="El tamaño máximo permitido es 5MB."
+        chooseLabel="Seleccionar PDF o Word (.docx)"
+        accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+        [disabled]="isSubmitting"
         (onSelect)="onFileSelect($event)"
       ></p-fileupload>
-      @if (documentForm.controls.file.invalid && documentForm.controls.file.touched) {
-        <small class="doc-form-error">
+      <small style="font-size: 0.75rem; color: #64748b; line-height: 1.35">
+        Formatos permitidos: PDF (.pdf) o Word (.docx). Tamaño máximo: 10 MB.
+      </small>
+      @if (selectedUploadFormat() === 'DOCX') {
+        <div
+          role="status"
+          style="
+            display: flex;
+            align-items: flex-start;
+            gap: 0.5rem;
+            margin-top: 0.25rem;
+            padding: 0.5rem 0.75rem;
+            background: var(--p-surface-50, #f8fafc);
+            border: 1px solid var(--p-content-border-color, #e2e8f0);
+            border-radius: 6px;
+            font-size: 0.8125rem;
+            color: #334155;
+            line-height: 1.4;
+          "
+        >
+          <i
+            class="pi pi-info-circle"
+            style="color: #64748b; margin-top: 0.125rem; flex-shrink: 0"
+            aria-hidden="true"
+          ></i>
+          <span>
+            Este archivo Word se convertirá automáticamente en un borrador editable de Google Docs.
+          </span>
+        </div>
+      }
+      @if (fileValidationError()) {
+        <small class="doc-form-error" style="color: var(--p-red-600, #dc2626)">
+          {{ fileValidationError() }}
+        </small>
+      } @else if (documentForm.controls.file.invalid && documentForm.controls.file.touched) {
+        <small class="doc-form-error" style="color: var(--p-red-600, #dc2626)">
           @if (documentForm.controls.file.errors?.['required']) {
-            El archivo PDF es obligatorio.
+            El archivo del documento es obligatorio.
+          } @else if (documentForm.controls.file.errors?.['invalidFormat']) {
+            Formato no permitido. Seleccioná un archivo PDF (.pdf) o Word (.docx).
           } @else if (documentForm.controls.file.errors?.['maxSize']) {
-            El archivo supera el límite de 5MB permitido.
+            El archivo supera el límite máximo permitido de 10 MB.
           }
         </small>
       }
     </div>
+
+    @if (isSubmitting) {
+      <div
+        role="status"
+        aria-live="polite"
+        style="display: flex; flex-direction: column; gap: 0.375rem; margin-top: 0.25rem"
+      >
+        <p-progressbar mode="indeterminate" [style]="{ height: '4px' }"></p-progressbar>
+        <small style="font-size: 0.8125rem; color: #64748b; text-align: center">
+          {{ uploadProgressStep() || 'Procesando documento...' }}
+        </small>
+      </div>
+    }
 
     <!-- Dialog footer with Cancel and Save buttons -->
     <div class="doc-form-actions">

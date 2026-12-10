@@ -287,8 +287,8 @@ describe('DocumentListComponent', () => {
     expect(fileCtrl?.hasError('required')).toBe(true);
   });
 
-  it('should mark the file control as valid when the selected file is under the 5 MB limit', () => {
-    // 2 MB – well within the 5 MB (5_242_880 bytes) limit
+  it('should mark the file control as valid when the selected file is under the 10 MB limit', () => {
+    // 2 MB – well within the 10 MB (10_485_760 bytes) limit
     const twoMB = 2 * 1024 * 1024; // 2_097_152 bytes
     const smallFile = new File([new ArrayBuffer(twoMB)], 'small-doc.pdf', {
       type: 'application/pdf',
@@ -301,10 +301,10 @@ describe('DocumentListComponent', () => {
     expect(component.documentForm.get('file')?.hasError('maxSize')).toBe(false);
   });
 
-  it('should mark the file control as invalid with a maxSize error when the file exceeds 5 MB', () => {
-    // 6 MB – exceeds the 5 MB (5_242_880 bytes) limit
-    const sixMB = 6 * 1024 * 1024; // 6_291_456 bytes
-    const largeFile = new File([new ArrayBuffer(sixMB)], 'large-doc.pdf', {
+  it('should mark the file control as invalid with a maxSize error when the file exceeds 10 MB', () => {
+    // 11 MB – exceeds the 10 MB (10_485_760 bytes) limit
+    const elevenMB = 11 * 1024 * 1024;
+    const largeFile = new File([new ArrayBuffer(elevenMB)], 'large-doc.pdf', {
       type: 'application/pdf',
     });
 
@@ -316,7 +316,7 @@ describe('DocumentListComponent', () => {
     expect(fileCtrl?.hasError('maxSize')).toBe(true);
 
     const error = fileCtrl?.getError('maxSize');
-    expect(error?.actual).toBe(sixMB);
+    expect(error?.actual).toBe(elevenMB);
     expect(error?.max).toBe(DocumentListComponent.MAX_FILE_SIZE_BYTES);
   });
 
@@ -670,11 +670,18 @@ describe('DocumentListComponent', () => {
 
     await component.saveDocument();
 
-    expect(mockDocumentService.createDocument).toHaveBeenCalledWith(fakeFile, {
-      title: 'Política de Calidad',
-      code: 'SGC-POL-001',
-      process_area: 'control_calidad',
-    });
+    expect(mockDocumentService.createDocument).toHaveBeenCalledWith(
+      fakeFile,
+      {
+        title: 'Política de Calidad',
+        code: 'SGC-POL-001',
+        process_area: 'control_calidad',
+      },
+      expect.objectContaining({
+        onProgressStep: expect.any(Function),
+        onImportWarnings: expect.any(Function),
+      }),
+    );
     expect(mockMessageService.add).toHaveBeenCalledWith(
       expect.objectContaining({
         severity: 'success',

@@ -6,6 +6,9 @@
 /** Allowed lifecycle states for a controlled document. */
 export type DocumentStatus = 'DRAFT' | 'REVIEWED' | 'APPROVED' | 'OBSOLETE' | 'DISCONTINUED';
 
+/** Supported source upload formats for controlled documents. */
+export type DocumentSourceFormat = 'PDF' | 'DOCX';
+
 /** Allowed Google Drive synchronization states for an approved document. */
 export type DriveSyncStatus = 'PENDING' | 'SYNCED' | 'ERROR';
 
@@ -42,6 +45,31 @@ export interface DriveSyncSnapshot {
   drive_synced_at: string | null;
 }
 
+/** Parameters required to import a `.docx` draft into Google Docs via Edge Function. */
+export interface ImportDocxParams {
+  file: File;
+  title: string;
+  code?: string;
+  process_area: string;
+  version?: number | string;
+}
+
+/** Structured JSON payload returned by the `import-docx-to-google-docs` Edge Function. */
+export interface ImportDocxResponse {
+  google_doc_id: string;
+  google_doc_url: string;
+  drive_file_name: string;
+  permission_mode: string;
+  permissions_applied: number;
+  warnings: string[];
+}
+
+/** Optional lifecycle callbacks for `DocumentService.createDocument`. */
+export interface CreateDocumentOptions {
+  onProgressStep?: (stepMessage: string) => void;
+  onImportWarnings?: (warnings: string[]) => void;
+}
+
 /** Represents a row in the public.documents table. */
 export interface Document {
   id: string;
@@ -56,6 +84,14 @@ export interface Document {
   process_area?: string | null;
   /** Supabase Storage URL for the uploaded file, or null if not yet uploaded. */
   file_url: string | null;
+  /** Original authoring format of the document (`'PDF'` or `'DOCX'`). */
+  source_format?: DocumentSourceFormat;
+  /** Google Docs file ID when the draft was imported from a `.docx` file. */
+  google_doc_id?: string | null;
+  /** Direct Google Docs editor URL for collaborative `.docx` drafts. */
+  google_doc_url?: string | null;
+  /** Google Drive file ID of the archived `.docx` backup created upon approval. */
+  docx_drive_file_id?: string | null;
   /** UUID of the user who created this document. */
   creator_id: string;
   /** UUID of the user who last updated this document. */

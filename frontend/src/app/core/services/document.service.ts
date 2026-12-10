@@ -1,13 +1,17 @@
 import { Injectable, signal } from '@angular/core';
 import { supabase } from '../supabase/supabase.client';
 import type {
+  CreateDocumentOptions,
   Document,
   DocumentAcknowledgement,
   DocumentRelation,
   DocumentRelationType,
+  DocumentSourceFormat,
   DocumentStatus,
   DriveSyncSnapshot,
   DriveSyncStatus,
+  ImportDocxParams,
+  ImportDocxResponse,
   RelatedDocumentSummary,
 } from '../models/document.model';
 import type { DashboardMetrics } from '../models/dashboard.model';
@@ -68,6 +72,49 @@ interface RawVersionedIncomingRow {
 interface PostgrestErrorLike {
   code?: string;
   message?: string;
+}
+
+interface EdgeFunctionResponseLike {
+  json?: () => Promise<unknown>;
+  text?: () => Promise<string>;
+  clone?: () => EdgeFunctionResponseLike;
+}
+
+interface EdgeFunctionErrorLike {
+  name?: string;
+  message?: string;
+  context?: unknown;
+}
+
+const PDF_MIME_TYPE = 'application/pdf';
+const DOCX_MIME_TYPE =
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const GENERIC_BINARY_MIME_TYPE = 'application/octet-stream';
+
+/**
+ * Detects whether an uploaded file is a supported PDF or Word (`.docx`) document
+ * by checking both its file extension (case-insensitive) and MIME type (allowing
+ * empty or `application/octet-stream` MIME types only when the extension matches).
+ *
+ * @param file - File metadata containing `name` and `type`.
+ * @returns `'PDF'`, `'DOCX'`, or `null` if the format is unsupported.
+ */
+export function detectDocumentSourceFormat(
+  file: Pick<File, 'name' | 'type'>,
+): DocumentSourceFormat | null {
+  const lowerName = (file.name ?? '').trim().toLowerCase();
+  const mimeType = (file.type ?? '').trim().toLowerCase();
+  const isGenericMime = mimeType === '' || mimeType === GENERIC_BINARY_MIME_TYPE;
+
+  if (lowerName.endsWith('.pdf') && (mimeType === PDF_MIME_TYPE || isGenericMime)) {
+    return 'PDF';
+  }
+
+  if (lowerName.endsWith('.docx') && (mimeType === DOCX_MIME_TYPE || isGenericMime)) {
+    return 'DOCX';
+  }
+
+  return null;
 }
 
 const WATERMARK_TIMEZONE = 'America/Argentina/Cordoba';
@@ -243,6 +290,13 @@ export class DocumentService {
   async retryDriveSync(documentId: number | string): Promise<void> {
     const previousDocuments = this._documents();
     const targetId = String(documentId);
+    const targetDoc = previousDocuments.find((doc) => String(doc.id) === targetId);
+
+    if (targetDoc && !targetDoc.file_url) {
+      throw new Error(
+        'El documento aún no tiene un archivo PDF disponible para respaldar en Google Drive.',
+      );
+    }
 
     this._documents.update((docs) =>
       docs.map((doc) =>
@@ -478,16 +532,88 @@ export class DocumentService {
   }
 
   /**
-   * Inserts a new controlled document in `public.documents` after uploading its PDF to Storage.
+   * Imports a `.docx` draft file into Google Docs by invoking the `import-docx-to-google-docs`
+   * Supabase Edge Function with the caller's active session JWT.
+   *
+   * @param params - Multipart payload fields (`file`, `title`, `process_area`, optional `code`/`version`).
+   * @returns Structured response containing the created Google Docs ID, URL, and permission warnings.
+   * @throws Error with a localized Spanish message on authentication, validation, network, or server failures.
+   */
+  async importDocxToGoogleDocs(params: ImportDocxParams): Promise<ImportDocxResponse> {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (sessionError || !accessToken) {
+      throw new Error(
+        'Tu sesión expiró. Iniciá sesión nuevamente para importar borradores .docx.',
+      );
+    }
+
+    const formData = new FormData();
+    formData.append('file', params.file, params.file.name);
+    formData.append('title', params.title.trim());
+    formData.append('process_area', params.process_area.trim());
+
+    const cleanCode = params.code?.trim();
+    if (cleanCode) {
+      formData.append('code', cleanCode);
+    }
+
+    if (params.version !== undefined && params.version !== null) {
+      formData.append('version', String(params.version));
+    }
+
+    const { data, error } = await supabase.functions.invoke<ImportDocxResponse>(
+      'import-docx-to-google-docs',
+      {
+        body: formData,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+
+    if (error) {
+      throw new Error(await this.extractEdgeFunctionError(error));
+    }
+
+    if (!data?.google_doc_id || !data?.google_doc_url) {
+      throw new Error(
+        'La respuesta del servidor de Google Docs es incompleta. Intentá nuevamente.',
+      );
+    }
+
+    return {
+      ...data,
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    };
+  }
+
+  /**
+   * Inserts a new controlled document in `public.documents` from either a `.pdf` file
+   * (uploaded to Supabase Storage) or a `.docx` draft (converted to Google Docs prior
+   * to database insertion so Drive failures never leave orphaned document rows).
    * When creating a subsequent version for an existing `code`, automatically inherits outgoing
    * child links and active incoming parent links from the latest prior version row.
    *
-   * @param file - The PDF File object selected by the user.
+   * @param file - The PDF or `.docx` File object selected by the user.
    * @param metadata - Partial document metadata (title, code, process_area, optional version).
+   * @param options - Optional progress-step and import-warning callbacks.
    * @returns The newly inserted document's positive integer ID, or `null` if unavailable.
-   * @throws Error with localized Spanish details when Storage upload or DB insert fails.
+   * @throws Error with localized Spanish details when validation, conversion, Storage upload, or DB insert fails.
    */
-  async createDocument(file: File, metadata: Partial<Document>): Promise<number | null> {
+  async createDocument(
+    file: File,
+    metadata: Partial<Document>,
+    options?: CreateDocumentOptions,
+  ): Promise<number | null> {
+    const sourceFormat = detectDocumentSourceFormat(file);
+    if (!sourceFormat) {
+      throw new Error(
+        'Formato de archivo no permitido. Solo se aceptan archivos PDF (.pdf) o Word (.docx).',
+      );
+    }
+
     const cleanCode = metadata.code?.trim() || null;
     let nextVersion = 0;
     let previousDocumentId: number | null = null;
@@ -513,47 +639,102 @@ export class DocumentService {
       nextVersion = Number(metadata.version);
     }
 
-    const titleSlug = (metadata.title ?? '').trim().replace(/\s+/g, '_');
-    const versionStr = String(nextVersion).padStart(2, '0');
-    const fileName = cleanCode
-      ? `${cleanCode}_${titleSlug}_v${versionStr}.pdf`
-      : `${titleSlug}_v${versionStr}.pdf`;
+    let insertedDoc: unknown;
 
-    // Upload file to Storage (with upsert: true in case a retry happens)
-    const { error: storageError } = await supabase.storage
-      .from('sgc-files')
-      .upload(fileName, file, { upsert: true });
+    if (sourceFormat === 'PDF') {
+      options?.onProgressStep?.('Subiendo documento PDF...');
 
-    if (storageError) {
-      throw new Error(
-        `Error al subir el archivo: ${this.translateStorageError(storageError.message)}`,
-      );
-    }
+      const titleSlug = (metadata.title ?? '').trim().replace(/\s+/g, '_');
+      const versionStr = String(nextVersion).padStart(2, '0');
+      const fileName = cleanCode
+        ? `${cleanCode}_${titleSlug}_v${versionStr}.pdf`
+        : `${titleSlug}_v${versionStr}.pdf`;
 
-    // Retrieve public URL
-    const { data: urlData } = supabase.storage.from('sgc-files').getPublicUrl(fileName);
+      // Upload file to Storage (with upsert: true in case a retry happens)
+      const { error: storageError } = await supabase.storage
+        .from('sgc-files')
+        .upload(fileName, file, { upsert: true });
 
-    const fileUrl = urlData.publicUrl;
+      if (storageError) {
+        throw new Error(
+          `Error al subir el archivo: ${this.translateStorageError(storageError.message)}`,
+        );
+      }
 
-    // Insert metadata into public.documents (creator_id is injected by DB default)
-    const { data: insertedDoc, error: dbError } = await supabase
-      .from('documents')
-      .insert({
-        title: metadata.title,
-        code: cleanCode,
+      // Retrieve public URL
+      const { data: urlData } = supabase.storage.from('sgc-files').getPublicUrl(fileName);
+      const fileUrl = urlData.publicUrl;
+
+      options?.onProgressStep?.('Guardando registro del documento...');
+
+      // Insert metadata into public.documents (creator_id is injected by DB default)
+      const { data, error: dbError } = await supabase
+        .from('documents')
+        .insert({
+          title: metadata.title,
+          code: cleanCode,
+          version: nextVersion,
+          process_area: metadata.process_area ?? null,
+          file_url: fileUrl,
+          source_format: 'PDF',
+          google_doc_id: null,
+          google_doc_url: null,
+        })
+        .select('id')
+        .single();
+
+      if (dbError) {
+        // Remove uploaded file to avoid orphaned storage objects
+        await supabase.storage.from('sgc-files').remove([fileName]);
+        throw new Error(
+          `Error al registrar el documento: ${this.translateDatabaseError(dbError.message)}`,
+        );
+      }
+
+      insertedDoc = data;
+    } else {
+      const processArea = (metadata.process_area ?? '').trim();
+      if (!processArea) {
+        throw new Error('El proceso es obligatorio para importar un borrador .docx.');
+      }
+
+      options?.onProgressStep?.('Convirtiendo borrador .docx a Google Docs...');
+
+      const importResult = await this.importDocxToGoogleDocs({
+        file,
+        title: (metadata.title ?? '').trim(),
+        code: cleanCode ?? undefined,
+        process_area: processArea,
         version: nextVersion,
-        process_area: metadata.process_area ?? null,
-        file_url: fileUrl,
-      })
-      .select('id')
-      .single();
+      });
 
-    if (dbError) {
-      // Remove uploaded file to avoid orphaned storage objects
-      await supabase.storage.from('sgc-files').remove([fileName]);
-      throw new Error(
-        `Error al registrar el documento: ${this.translateDatabaseError(dbError.message)}`,
-      );
+      options?.onProgressStep?.('Guardando registro del documento...');
+
+      const { data, error: dbError } = await supabase
+        .from('documents')
+        .insert({
+          title: metadata.title,
+          code: cleanCode,
+          version: nextVersion,
+          process_area: processArea,
+          file_url: null,
+          source_format: 'DOCX',
+          google_doc_id: importResult.google_doc_id,
+          google_doc_url: importResult.google_doc_url,
+        })
+        .select('id')
+        .single();
+
+      if (dbError) {
+        throw new Error(
+          `Error al registrar el documento: ${this.translateDatabaseError(dbError.message)}`,
+        );
+      }
+
+      insertedDoc = data;
+      if (importResult.warnings.length > 0) {
+        options?.onImportWarnings?.(importResult.warnings);
+      }
     }
 
     const newDocumentId = this.toPositiveInt((insertedDoc as { id?: unknown } | null)?.id);
@@ -1253,6 +1434,76 @@ export class DocumentService {
     }
 
     return this.translateDatabaseError(message);
+  }
+
+  /**
+   * Extracts a localized Spanish error message from a Supabase Edge Function failure.
+   */
+  private async extractEdgeFunctionError(error: unknown): Promise<string> {
+    const fallbackMessage =
+      'No se pudo convertir el borrador .docx a Google Docs. Intentá nuevamente.';
+
+    if (!error || typeof error !== 'object') {
+      return typeof error === 'string' && error.trim() ? error : fallbackMessage;
+    }
+
+    const err = error as EdgeFunctionErrorLike;
+    const context = err.context;
+
+    if (context && typeof context === 'object') {
+      const responseLike = context as EdgeFunctionResponseLike;
+
+      try {
+        let parsedBody: unknown = null;
+        if (typeof responseLike.clone === 'function') {
+          const cloned = responseLike.clone();
+          if (typeof cloned.json === 'function') {
+            parsedBody = await cloned.json();
+          }
+        } else if (typeof responseLike.json === 'function') {
+          parsedBody = await responseLike.json();
+        } else if (typeof responseLike.text === 'function') {
+          const rawText = await responseLike.text();
+          parsedBody = rawText ? (JSON.parse(rawText) as unknown) : null;
+        }
+
+        if (parsedBody && typeof parsedBody === 'object') {
+          const serverError = (parsedBody as { error?: unknown }).error;
+          if (typeof serverError === 'string' && serverError.trim().length > 0) {
+            return serverError.trim();
+          }
+        }
+      } catch {
+        // Ignore body parse errors and fall back to typed error classification below.
+      }
+    }
+
+    const errName = (err.name ?? '').trim();
+    const errMessage = (err.message ?? '').trim();
+    const lowerMessage = errMessage.toLowerCase();
+
+    if (
+      errName === 'FunctionsFetchError' ||
+      errName === 'AbortError' ||
+      lowerMessage.includes('failed to fetch') ||
+      lowerMessage.includes('network') ||
+      lowerMessage.includes('timeout')
+    ) {
+      return 'No se pudo conectar con el servicio de Google Docs. Verificá tu conexión e intentá nuevamente.';
+    }
+
+    if (errName === 'FunctionsRelayError') {
+      return 'El servicio de conversión de Google Docs no está disponible temporalmente. Intentá nuevamente.';
+    }
+
+    if (
+      errMessage &&
+      !lowerMessage.includes('edge function returned a non-2xx status code')
+    ) {
+      return errMessage;
+    }
+
+    return fallbackMessage;
   }
 
   /**

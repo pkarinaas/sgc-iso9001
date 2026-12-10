@@ -111,6 +111,9 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
         version: 0,
         process_area: null,
         file_url: 'https://example.com/PE-03_New_Doc_v00.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
       });
     });
 
@@ -156,6 +159,9 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
         version: 2,
         process_area: null,
         file_url: 'https://example.com/PE-03_Procedimiento_v02.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
       });
     });
   });

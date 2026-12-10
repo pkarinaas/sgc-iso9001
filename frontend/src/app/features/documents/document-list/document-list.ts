@@ -37,6 +37,7 @@ import { DatePicker } from 'primeng/datepicker';
 import { Select } from 'primeng/select';
 import { DialogModule } from 'primeng/dialog';
 import { FileUpload, FileUploadModule } from 'primeng/fileupload';
+import { ProgressBar } from 'primeng/progressbar';
 import { PrimeNG } from 'primeng/config';
 import { ToastModule } from 'primeng/toast';
 import { ConfirmDialog } from 'primeng/confirmdialog';
@@ -47,7 +48,10 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { AuthService } from '../../../core/services/auth.service';
-import { DocumentService } from '../../../core/services/document.service';
+import {
+  detectDocumentSourceFormat,
+  DocumentService,
+} from '../../../core/services/document.service';
 import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
 import { RelatedDocumentsSubtableComponent } from './related-documents-subtable.component';
@@ -57,6 +61,7 @@ import {
 } from './document-export.utils';
 import type {
   Document,
+  DocumentSourceFormat,
   DocumentStatus,
   DriveSyncSnapshot,
   RelatedDocumentSummary,
@@ -127,6 +132,7 @@ export interface RelatedDocumentOption {
     Select,
     DialogModule,
     FileUploadModule,
+    ProgressBar,
     ToastModule,
     ConfirmDialog,
     Tooltip,
@@ -307,8 +313,17 @@ export class DocumentListComponent implements OnInit {
 
   // Form constants
 
-  /** Maximum allowed PDF file size in bytes (5 MB). */
-  static readonly MAX_FILE_SIZE_BYTES = 5_242_880;
+  /** Maximum allowed document file size in bytes (10 MB). */
+  static readonly MAX_FILE_SIZE_BYTES = 10_485_760;
+
+  /** Detected source format (`'PDF'` or `'DOCX'`) of the currently selected upload file. */
+  readonly selectedUploadFormat = signal<DocumentSourceFormat | null>(null);
+
+  /** Client-side validation error message shown inline below the file picker. */
+  readonly fileValidationError = signal<string | null>(null);
+
+  /** Active step message displayed alongside the progress indicator while submitting. */
+  readonly uploadProgressStep = signal<string>('');
 
   /** Process code of the document currently opened in the edit modal. */
   private readonly editingDocumentProcess = signal<string | null>(null);
@@ -354,7 +369,14 @@ export class DocumentListComponent implements OnInit {
     code: [''],
     process_area: ['', [Validators.required]],
     childDocumentIds: [[] as number[]],
-    file: [null as File | null, [Validators.required, DocumentListComponent.fileSizeValidator]],
+    file: [
+      null as File | null,
+      [
+        Validators.required,
+        DocumentListComponent.fileFormatValidator,
+        DocumentListComponent.fileSizeValidator,
+      ],
+    ],
   });
 
   // Reactive form for editing existing document metadata
@@ -365,6 +387,18 @@ export class DocumentListComponent implements OnInit {
     process_area: ['', [Validators.required]],
     childDocumentIds: [[] as number[]],
   });
+
+  /**
+   * Synchronous validator that rejects files whose extension/MIME type is neither PDF nor Word (`.docx`).
+   *
+   * @param control - The reactive form control holding the `File` object.
+   * @returns `{ invalidFormat: true }` when the file format is unsupported, or `null`.
+   */
+  static fileFormatValidator(control: AbstractControl): ValidationErrors | null {
+    const file = control.value as File | null;
+    if (!file || !(file instanceof File)) return null;
+    return detectDocumentSourceFormat(file) !== null ? null : { invalidFormat: true };
+  }
 
   /**
    * Synchronous validator that rejects files exceeding `MAX_FILE_SIZE_BYTES`.
@@ -1055,6 +1089,9 @@ export class DocumentListComponent implements OnInit {
     this.matchedPreviousVersionId = null;
     this.hasManuallyEditedUploadRelations = false;
     this.uploadPreselectedChildIds.set([]);
+    this.selectedUploadFormat.set(null);
+    this.fileValidationError.set(null);
+    this.uploadProgressStep.set('');
     this.documentForm.reset({
       title: '',
       code: '',
@@ -1067,10 +1104,16 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Closes the upload document modal dialog.
+   * Closes the upload document modal dialog unless an upload/conversion is in flight.
    */
   closeUploadDialog(): void {
+    if (this.isSubmitting) {
+      return;
+    }
     this.isDialogVisible = false;
+    this.selectedUploadFormat.set(null);
+    this.fileValidationError.set(null);
+    this.uploadProgressStep.set('');
   }
 
   /**
@@ -1101,8 +1144,8 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Captures the selected file from the PrimeNG FileUpload component
-   * and assigns it to the `file` form control.
+   * Validates and captures the selected PDF or `.docx` file from PrimeNG FileUpload,
+   * clearing invalid selections and surfacing inline Spanish validation feedback.
    *
    * @param event - The selection event emitted by p-fileupload.
    */
@@ -1110,21 +1153,60 @@ export class DocumentListComponent implements OnInit {
     const file =
       event instanceof File ? event : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
 
-    if (file) {
-      this.documentForm.patchValue({ file });
-      this.documentForm.get('file')?.markAsDirty();
-      this.documentForm.get('file')?.updateValueAndValidity();
+    if (!file) {
+      return;
     }
+
+    const format = detectDocumentSourceFormat(file);
+    const fileControl = this.documentForm.get('file');
+
+    if (format === null) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set(
+        'Formato no permitido. Seleccioná un archivo PDF (.pdf) o Word (.docx).',
+      );
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    if (file.size <= 0) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set('El archivo seleccionado está vacío.');
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    if (file.size > DocumentListComponent.MAX_FILE_SIZE_BYTES) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set('El archivo supera el límite máximo permitido de 10 MB.');
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    this.fileValidationError.set(null);
+    this.selectedUploadFormat.set(format);
+    this.documentForm.patchValue({ file });
+    fileControl?.markAsDirty();
+    fileControl?.updateValueAndValidity();
   }
 
   /**
-   * Handles document form submission: uploads the PDF to Storage, saves
-   * the metadata to the database via `DocumentService.createDocument()`,
-   * and synchronizes selected child document relations.
+   * Handles document form submission: uploads a `.pdf` to Storage or imports a `.docx`
+   * draft into Google Docs via `DocumentService.createDocument()`, then synchronizes
+   * selected child document relations.
    *
-   * On success, shows a toast notification, closes the modal, resets the form,
-   * and refreshes the documents table.
-   * On failure, shows an error toast with the underlying message.
+   * On success, shows a toast notification (plus any non-fatal permission warnings),
+   * closes the modal, resets the form, and refreshes the documents table.
+   * On failure, keeps the modal open with preserved inputs and displays a localized error toast.
    */
   async saveDocument(): Promise<void> {
     if (this.documentForm.invalid || this.isSubmitting) {
@@ -1135,14 +1217,34 @@ export class DocumentListComponent implements OnInit {
     const { file, title, code, process_area, childDocumentIds } = this.documentForm.value;
     const selectedChildIds = this.normalizeChildIds(childDocumentIds);
     const hadMatchedPreviousVersion = this.matchedPreviousVersionId !== null;
+    const uploadFormat = file ? detectDocumentSourceFormat(file) : null;
+    let importWarnings: string[] = [];
 
     this.isSubmitting = true;
+    this.uploadProgressStep.set(
+      uploadFormat === 'DOCX'
+        ? 'Convirtiendo borrador .docx a Google Docs...'
+        : 'Subiendo documento PDF...',
+    );
+
     try {
-      const newDocumentId = await this.documentService.createDocument(file!, {
-        title: title!,
-        code: code ?? '',
-        process_area: process_area ?? '',
-      });
+      const newDocumentId = await this.documentService.createDocument(
+        file!,
+        {
+          title: title!,
+          code: code ?? '',
+          process_area: process_area ?? '',
+        },
+        {
+          onProgressStep: (stepMessage) => {
+            this.uploadProgressStep.set(stepMessage);
+            this.cdr.markForCheck();
+          },
+          onImportWarnings: (warnings) => {
+            importWarnings = warnings;
+          },
+        },
+      );
 
       if (newDocumentId !== null && (selectedChildIds.length > 0 || hadMatchedPreviousVersion)) {
         await this.documentService.syncDocumentRelations(newDocumentId, selectedChildIds);
@@ -1151,14 +1253,29 @@ export class DocumentListComponent implements OnInit {
       this.messageService.add({
         severity: 'success',
         summary: 'Documento guardado',
-        detail: 'El documento se subió correctamente.',
+        detail:
+          uploadFormat === 'DOCX'
+            ? 'Borrador .docx importado a Google Docs correctamente.'
+            : 'El documento se subió correctamente.',
         life: 4000,
       });
+
+      if (importWarnings.length > 0) {
+        this.messageService.add({
+          severity: 'warn',
+          summary: 'Advertencia de permisos en Google Docs',
+          detail: importWarnings.join(' '),
+          life: 7000,
+        });
+      }
 
       this.isDialogVisible = false;
       this.matchedPreviousVersionId = null;
       this.hasManuallyEditedUploadRelations = false;
       this.uploadPreselectedChildIds.set([]);
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set(null);
+      this.uploadProgressStep.set('');
       this.documentForm.reset({
         title: '',
         code: '',
@@ -1178,6 +1295,8 @@ export class DocumentListComponent implements OnInit {
       });
     } finally {
       this.isSubmitting = false;
+      this.uploadProgressStep.set('');
+      this.cdr.markForCheck();
     }
   }
 
