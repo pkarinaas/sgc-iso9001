@@ -295,6 +295,12 @@ export class DocumentListComponent implements OnInit {
   /** True while the status update request is in-flight. */
   isUpdatingStatus = false;
 
+  /** True while an editable Google Docs draft is being exported, locked, and approved. */
+  readonly isApprovingGoogleDoc = signal<boolean>(false);
+
+  /** Step indicator shown inside the status modal while `approve-google-doc` runs. */
+  readonly approvalProgressMessage = signal<string>('');
+
   /** Allowed status transitions according to ISO 9001 workflow. */
   readonly allowedTransitions: Record<DocumentStatus, { label: string; value: DocumentStatus }[]> =
     {
@@ -1425,26 +1431,57 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Closes the change status dialog modal and resets transient state.
+   * Returns `true` when the active status dialog targets approving a `REVIEWED` Google Docs draft.
    */
-  closeStatusModal(): void {
+  get isGoogleDocApprovalSelected(): boolean {
+    const doc = this.documentToChange;
+    return (
+      doc !== null &&
+      doc.status === 'REVIEWED' &&
+      this.selectedNewStatus === 'APPROVED' &&
+      doc.source_format === 'DOCX' &&
+      Boolean(doc.google_doc_id?.trim())
+    );
+  }
+
+  /**
+   * Closes the change status dialog modal and resets transient state unless an
+   * approval/status update is currently in progress.
+   */
+  closeStatusModal(force = false): void {
+    if (!force && (this.isUpdatingStatus || this.isApprovingGoogleDoc())) {
+      return;
+    }
     this.isStatusModalVisible = false;
     this.documentToChange = null;
     this.selectedNewStatus = null;
     this.availableStates = [];
+    this.isApprovingGoogleDoc.set(false);
+    this.approvalProgressMessage.set('');
   }
 
   /**
    * Saves the newly selected status via DocumentService.
    * Discontinuation ('DISCONTINUED') requires explicit irreversible confirmation first.
+   * Approving a Google Docs (`DOCX`) draft invokes the `approve-google-doc` Edge Function.
    */
   async saveStatus(): Promise<void> {
-    if (!this.documentToChange || !this.selectedNewStatus || this.isUpdatingStatus) {
+    if (
+      !this.documentToChange ||
+      !this.selectedNewStatus ||
+      this.isUpdatingStatus ||
+      this.isApprovingGoogleDoc()
+    ) {
       return;
     }
 
     const targetDocumentId = this.documentToChange.id;
     const targetStatus = this.selectedNewStatus;
+
+    if (this.isGoogleDocApprovalSelected) {
+      await this.executeGoogleDocApproval(targetDocumentId);
+      return;
+    }
 
     if (targetStatus === 'DISCONTINUED') {
       if (!this.canDiscontinue(this.documentToChange)) {
@@ -1505,7 +1542,7 @@ export class DocumentListComponent implements OnInit {
             },
       );
 
-      this.closeStatusModal();
+      this.closeStatusModal(true);
       await this.documentService.loadDocuments();
 
       if (targetStatus === 'APPROVED') {
@@ -1548,6 +1585,61 @@ export class DocumentListComponent implements OnInit {
       });
     } finally {
       this.isUpdatingStatus = false;
+    }
+  }
+
+  /**
+   * Executes Google Docs approval via `approve-google-doc`, displaying live progress,
+   * refreshing repository state on completion, and keeping the dialog open on error.
+   */
+  private async executeGoogleDocApproval(targetDocumentId: number | string): Promise<void> {
+    this.isUpdatingStatus = true;
+    this.isApprovingGoogleDoc.set(true);
+    this.approvalProgressMessage.set(
+      'Generando PDF oficial, bloqueando Google Doc y respaldando en Drive...',
+    );
+    this.cdr.markForCheck();
+
+    try {
+      const result = await this.documentService.approveGoogleDoc(targetDocumentId);
+
+      this.messageService.add({
+        severity: 'success',
+        summary: 'Documento aprobado',
+        detail:
+          'Documento aprobado, convertido a PDF oficial y respaldado en Drive correctamente.',
+        life: 5000,
+      });
+
+      if (result.warnings.length > 0) {
+        this.messageService.add({
+          severity: 'warn',
+          summary: 'Advertencia al bloquear Google Docs',
+          detail: result.warnings.join(' '),
+          life: 7000,
+        });
+      }
+
+      this.closeStatusModal(true);
+      await this.documentService.loadDocuments();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'No se pudo aprobar el borrador de Google Docs. El documento permanece en estado Revisado.';
+      this.messageService.add({
+        severity: 'error',
+        summary: 'Error al aprobar',
+        detail: this.formatErrorMessage(message),
+        life: 7000,
+      });
+
+      void this.documentService.loadDocuments().catch(() => undefined);
+    } finally {
+      this.isUpdatingStatus = false;
+      this.isApprovingGoogleDoc.set(false);
+      this.approvalProgressMessage.set('');
+      this.cdr.markForCheck();
     }
   }
 

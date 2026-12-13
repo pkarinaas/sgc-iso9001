@@ -86,6 +86,20 @@ interface EdgeFunctionErrorLike {
   context?: unknown;
 }
 
+/** Structured JSON payload returned by the `approve-google-doc` Edge Function. */
+export interface ApproveGoogleDocResult {
+  document_id: number;
+  status: DocumentStatus;
+  file_url: string;
+  drive_file_id: string;
+  docx_drive_file_id: string;
+  pdf_drive_name: string;
+  docx_drive_name: string;
+  read_only_applied: boolean;
+  permissions_downgraded: number;
+  warnings: string[];
+}
+
 const PDF_MIME_TYPE = 'application/pdf';
 const DOCX_MIME_TYPE =
   'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -594,6 +608,60 @@ export class DocumentService {
     if (!data?.google_doc_id || !data?.google_doc_url) {
       throw new Error(
         'La respuesta del servidor de Google Docs es incompleta. Intentá nuevamente.',
+      );
+    }
+
+    return {
+      ...data,
+      warnings: Array.isArray(data.warnings) ? data.warnings : [],
+    };
+  }
+
+  /**
+   * Approves a `REVIEWED` Google Docs (`DOCX`) draft by invoking the `approve-google-doc`
+   * Supabase Edge Function, which exports the official PDF and `.docx` snapshot, uploads
+   * the PDF to Storage, backs up both files in Google Drive, locks the draft to read-only,
+   * and atomically updates the document record to `'APPROVED'`.
+   *
+   * @param documentId - Positive integer ID of the document to approve.
+   * @returns Structured approval and backup outcome from `approve-google-doc`.
+   * @throws Error with localized Spanish message on validation, auth, network, or backend failure.
+   */
+  async approveGoogleDoc(documentId: number | string): Promise<ApproveGoogleDocResult> {
+    const numericId = this.toPositiveInt(documentId);
+    if (numericId === null) {
+      throw new Error('El identificador del documento no es válido.');
+    }
+
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
+
+    if (sessionError || !accessToken) {
+      throw new Error('Tu sesión expiró. Iniciá sesión nuevamente para aprobar documentos.');
+    }
+
+    const { data, error } = await supabase.functions.invoke<ApproveGoogleDocResult>(
+      'approve-google-doc',
+      {
+        body: { document_id: numericId },
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+        },
+      },
+    );
+
+    if (error) {
+      throw new Error(
+        await this.extractEdgeFunctionError(
+          error,
+          'No se pudo aprobar el borrador de Google Docs. El documento permanece en estado Revisado.',
+        ),
+      );
+    }
+
+    if (!data?.file_url || !data?.drive_file_id) {
+      throw new Error(
+        'La respuesta del servidor de aprobación es incompleta. Verificá el estado del documento e intentá nuevamente.',
       );
     }
 
@@ -1453,10 +1521,10 @@ export class DocumentService {
   /**
    * Extracts a localized Spanish error message from a Supabase Edge Function failure.
    */
-  private async extractEdgeFunctionError(error: unknown): Promise<string> {
-    const fallbackMessage =
-      'No se pudo convertir el borrador .docx a Google Docs. Intentá nuevamente.';
-
+  private async extractEdgeFunctionError(
+    error: unknown,
+    fallbackMessage = 'No se pudo convertir el borrador .docx a Google Docs. Intentá nuevamente.',
+  ): Promise<string> {
     if (!error || typeof error !== 'object') {
       return typeof error === 'string' && error.trim() ? error : fallbackMessage;
     }
