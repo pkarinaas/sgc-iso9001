@@ -1853,4 +1853,141 @@ describe('DocumentService - Versioning & Creation (SCRUM-20 Subtask 4)', () => {
       );
     });
   });
+
+  describe('Google Docs Approval (approveGoogleDoc)', () => {
+    it('approveGoogleDoc() invokes approve-google-doc with Bearer JWT and returns normalized ApproveGoogleDocResult', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValueOnce({
+        data: { session: { access_token: 'jwt-approver' } },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      const expectedResult = {
+        document_id: 42,
+        status: 'APPROVED' as const,
+        file_url: 'https://storage.supabase.com/sgc-files/PE-02_Procedimiento_v01.pdf',
+        drive_file_id: 'drive-pdf-999',
+        docx_drive_file_id: null,
+        pdf_drive_name: '[PE-02] Procedimiento (v01).pdf',
+        pdf_read_only_applied: true,
+        read_only_applied: true,
+        permissions_downgraded: 2,
+        warnings: ['Advertencia de solo lectura'],
+      };
+
+      const invokeSpy = vi.fn().mockResolvedValueOnce({
+        data: expectedResult,
+        error: null,
+      });
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      const result = await service.approveGoogleDoc('42');
+
+      expect(result).toEqual(expectedResult);
+      expect(invokeSpy).toHaveBeenCalledTimes(1);
+      expect(invokeSpy).toHaveBeenCalledWith('approve-google-doc', {
+        body: { document_id: 42 },
+        headers: { Authorization: 'Bearer jwt-approver' },
+      });
+    });
+
+    it('approveGoogleDoc() rejects invalid documentId or missing session before invoking Edge Function', async () => {
+      const invokeSpy = vi.fn();
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      for (const invalidId of [0, -1, 'abc']) {
+        await expect(service.approveGoogleDoc(invalidId)).rejects.toThrow(
+          'El identificador del documento no es válido.',
+        );
+      }
+
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValueOnce({
+        data: { session: null },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      await expect(service.approveGoogleDoc(42)).rejects.toThrow(
+        'Tu sesión expiró. Iniciá sesión nuevamente para aprobar documentos.',
+      );
+      expect(invokeSpy).not.toHaveBeenCalled();
+    });
+
+    it('approveGoogleDoc() extracts Spanish error from FunctionsHttpError JSON and maps network or generic failures to Spanish', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValue({
+        data: { session: { access_token: 'jwt-approver' } },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      const httpErrorResponse = new Response(
+        JSON.stringify({
+          error:
+            'No se pudo exportar el documento a PDF desde Google Docs. El documento permanece en estado Revisado.',
+          code: 'GOOGLE_EXPORT_FAILED',
+        }),
+        { status: 502, headers: { 'Content-Type': 'application/json' } },
+      );
+
+      const invokeSpy = vi
+        .fn()
+        .mockResolvedValueOnce({
+          data: null,
+          error: {
+            name: 'FunctionsHttpError',
+            message: 'Edge Function returned a non-2xx status code',
+            context: httpErrorResponse,
+          },
+        })
+        .mockResolvedValueOnce({
+          data: null,
+          error: {
+            name: 'FunctionsFetchError',
+            message: 'Failed to fetch',
+          },
+        })
+        .mockResolvedValueOnce({
+          data: null,
+          error: {
+            name: 'FunctionsHttpError',
+            message: 'Edge Function returned a non-2xx status code',
+          },
+        });
+
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: invokeSpy,
+      } as unknown as typeof supabase.functions);
+
+      await expect(service.approveGoogleDoc(42)).rejects.toThrow(
+        'No se pudo exportar el documento a PDF desde Google Docs. El documento permanece en estado Revisado.',
+      );
+
+      await expect(service.approveGoogleDoc(42)).rejects.toThrow(
+        'No se pudo conectar con el servicio de Google Docs. Verificá tu conexión e intentá nuevamente.',
+      );
+
+      await expect(service.approveGoogleDoc(42)).rejects.toThrow(
+        'No se pudo aprobar el borrador de Google Docs. El documento permanece en estado Revisado.',
+      );
+    });
+
+    it('approveGoogleDoc() rejects incomplete response missing file_url or drive_file_id', async () => {
+      vi.spyOn(supabase.auth, 'getSession').mockResolvedValueOnce({
+        data: { session: { access_token: 'jwt-approver' } },
+        error: null,
+      } as unknown as Awaited<ReturnType<typeof supabase.auth.getSession>>);
+
+      vi.spyOn(supabase, 'functions', 'get').mockReturnValue({
+        invoke: vi.fn().mockResolvedValueOnce({
+          data: { document_id: 42, status: 'APPROVED', file_url: '' },
+          error: null,
+        }),
+      } as unknown as typeof supabase.functions);
+
+      await expect(service.approveGoogleDoc(42)).rejects.toThrow(
+        'La respuesta del servidor de aprobación es incompleta. Verificá el estado del documento e intentá nuevamente.',
+      );
+    });
+  });
 });
