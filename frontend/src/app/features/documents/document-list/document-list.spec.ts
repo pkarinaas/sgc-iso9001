@@ -78,6 +78,18 @@ describe('DocumentListComponent', () => {
     updateDocument: vi.fn().mockResolvedValue(undefined),
     deleteDocument: vi.fn().mockResolvedValue(undefined),
     updateDocumentStatus: vi.fn().mockResolvedValue(undefined),
+    approveGoogleDoc: vi.fn().mockResolvedValue({
+      document_id: 1,
+      status: 'APPROVED',
+      file_url: 'https://storage.supabase.com/sgc-files/mock.pdf',
+      drive_file_id: 'drive-pdf-default',
+      docx_drive_file_id: null,
+      pdf_drive_name: '[MOCK] Mock (v00).pdf',
+      pdf_read_only_applied: true,
+      read_only_applied: true,
+      permissions_downgraded: 0,
+      warnings: [],
+    }),
     syncDocumentRelations: vi.fn().mockResolvedValue({ added: [], removed: [] }),
     wouldCreateCycle: vi.fn().mockReturnValue(false),
     retryDriveSync: vi.fn().mockResolvedValue(undefined),
@@ -186,6 +198,18 @@ describe('DocumentListComponent', () => {
       'https://storage.supabase.com/signed/manual.pdf',
     );
     mockDocumentService.downloadWatermarkedDocument.mockResolvedValue(undefined);
+    mockDocumentService.approveGoogleDoc.mockResolvedValue({
+      document_id: 1,
+      status: 'APPROVED',
+      file_url: 'https://storage.supabase.com/sgc-files/mock.pdf',
+      drive_file_id: 'drive-pdf-default',
+      docx_drive_file_id: null,
+      pdf_drive_name: '[MOCK] Mock (v00).pdf',
+      pdf_read_only_applied: true,
+      read_only_applied: true,
+      permissions_downgraded: 0,
+      warnings: [],
+    });
     mockMessageService = new MessageService();
     vi.spyOn(mockMessageService, 'add');
     await TestBed.configureTestingModule({
@@ -2983,25 +3007,653 @@ describe('DocumentListComponent', () => {
         ).toBeNull();
       });
 
-      it('template renders DOCS micro-badge with pi-file-edit for DOCX documents and PDF micro-badge with pi-file-pdf for PDF documents', () => {
-        mockDocumentService.documents.set([docxDraftDoc, pdfDraftDoc]);
+      it('template renders DOCS micro-badge only for active DOCX drafts without file_url and PDF micro-badge for approved DOCX and PDF documents', () => {
+        mockDocumentService.documents.set([
+          docxDraftDoc,
+          docxReviewedDoc,
+          docxApprovedDoc,
+          pdfDraftDoc,
+        ]);
         component.currentUserRole = 'ADMIN';
         fixture.detectChanges();
 
-        const docxBadge = fixture.nativeElement.querySelector(
+        expect(component.getDisplayFormat(docxDraftDoc)).toBe('DOCS');
+        expect(component.getDisplayFormat(docxReviewedDoc)).toBe('DOCS');
+        expect(component.getDisplayFormat(docxApprovedDoc)).toBe('PDF');
+        expect(component.getDisplayFormat(pdfDraftDoc)).toBe('PDF');
+
+        const docxDraftBadge = fixture.nativeElement.querySelector(
           '#badge-format-' + docxDraftDoc.id,
+        ) as HTMLElement | null;
+        const docxReviewedBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + docxReviewedDoc.id,
+        ) as HTMLElement | null;
+        const docxApprovedBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + docxApprovedDoc.id,
         ) as HTMLElement | null;
         const pdfBadge = fixture.nativeElement.querySelector(
           '#badge-format-' + pdfDraftDoc.id,
         ) as HTMLElement | null;
 
-        expect(docxBadge).not.toBeNull();
-        expect(docxBadge?.textContent?.trim()).toBe('DOCS');
-        expect(docxBadge?.querySelector('.pi-file-edit')).not.toBeNull();
+        expect(docxDraftBadge?.textContent?.trim()).toBe('DOCS');
+        expect(docxDraftBadge?.querySelector('.pi-file-edit')).not.toBeNull();
 
-        expect(pdfBadge).not.toBeNull();
+        expect(docxReviewedBadge?.textContent?.trim()).toBe('DOCS');
+        expect(docxReviewedBadge?.querySelector('.pi-file-edit')).not.toBeNull();
+
+        expect(docxApprovedBadge?.textContent?.trim()).toBe('PDF');
+        expect(docxApprovedBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
+        expect(docxApprovedBadge?.querySelector('.pi-file-edit')).toBeNull();
+
         expect(pdfBadge?.textContent?.trim()).toBe('PDF');
         expect(pdfBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
+      });
+    });
+
+    describe('Tree Table Child Deduplication, Promotion & Subtable Action Parity', () => {
+      const parentDoc: Document = {
+        id: '100',
+        code: 'PE-02',
+        title: 'Procedimiento de Química',
+        version: 1,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/pe02.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [],
+        child_documents: [
+          {
+            id: 101,
+            code: 'INS-QUI-01',
+            title: 'Instructivo Aprobado PDF',
+            version: 0,
+            status: 'APPROVED',
+            file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+          {
+            id: 102,
+            code: 'INS-QUI-02',
+            title: 'Instructivo Borrador DOCX',
+            version: 0,
+            status: 'DRAFT',
+            file_url: null,
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+          {
+            id: 103,
+            code: 'INS-QUI-03',
+            title: 'Instructivo Borrador PDF',
+            version: 0,
+            status: 'DRAFT',
+            file_url: 'https://storage.supabase.com/sgc-files/ins03.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+        ],
+      };
+
+      const approvedChildPdf: Document = {
+        id: '101',
+        code: 'INS-QUI-01',
+        title: 'Instructivo Aprobado PDF',
+        version: 0,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      const draftChildDocx: Document = {
+        id: '102',
+        code: 'INS-QUI-02',
+        title: 'Instructivo Borrador DOCX',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-102',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-102/edit',
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      const draftChildPdf: Document = {
+        id: '103',
+        code: 'INS-QUI-03',
+        title: 'Instructivo Borrador PDF',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins03.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      it('excludes child rows from rootFilteredDocuments when their parent is visible, while keeping flat exports complete', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        fixture.detectChanges();
+
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['100']);
+        expect(component.filteredDocuments().map((d) => d.id)).toEqual([
+          '100',
+          '101',
+          '102',
+          '103',
+        ]);
+        expect(component.getDocumentsToExport().map((d) => d.id)).toEqual([
+          '100',
+          '101',
+          '102',
+          '103',
+        ]);
+
+        const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+        component.exportExcel();
+        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows).toHaveLength(4);
+      });
+
+      it('promotes child documents to rootFilteredDocuments when status or search filters exclude all parents', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+
+        // Status filter excludes APPROVED parent -> DRAFT children promote to root
+        component.selectedStatus = 'DRAFT';
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['102', '103']);
+
+        // Clearing status restores parent-only root, then text search promotes matching child
+        component.selectedStatus = null;
+        component.globalFilterValue.set('INS-QUI-03');
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['103']);
+      });
+
+      it('promotes APPROVED children to root when READER-only visibility excludes their non-approved parent', () => {
+        const draftParent: Document = {
+          ...parentDoc,
+          id: '200',
+          code: 'PE-DRAFT',
+          status: 'DRAFT',
+        };
+        const approvedOrphanChild: Document = {
+          ...approvedChildPdf,
+          id: '201',
+          code: 'INS-APR-201',
+          parent_document_ids: [200],
+        };
+
+        mockDocumentService.documents.set([draftParent, approvedOrphanChild]);
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['201']);
+      });
+
+      it('renders DOCS/PDF badges and full 6-slot actions on expanded child rows for ADMIN and restricts READER to read-only eye', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+        component.expandedRows = { '100': true };
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('#badge-child-format-101')?.textContent?.trim()).toBe('PDF');
+        expect(host.querySelector('#badge-child-format-102')?.textContent?.trim()).toBe('DOCS');
+
+        // Child 102 is DRAFT DOCX -> contextual Google Docs button + edit/status/history/delete
+        const gdocBtn = host.querySelector('#btn-child-gdoc-102') as HTMLButtonElement | null;
+        expect(gdocBtn).not.toBeNull();
+        expect(host.querySelector('#btn-child-pdf-102')).toBeNull();
+
+        const openGoogleDocSpy = vi.spyOn(component, 'openGoogleDoc').mockImplementation(() => undefined);
+        const editSpy = vi.spyOn(component, 'openEditDocumentModal').mockImplementation(() => undefined);
+        const statusSpy = vi.spyOn(component, 'openStatusModal').mockImplementation(() => undefined);
+        const historySpy = vi.spyOn(component, 'openHistoryDrawer').mockImplementation(() => undefined);
+        const deleteSpy = vi.spyOn(component, 'confirmDelete').mockImplementation(() => undefined);
+        const downloadSpy = vi.spyOn(component, 'onDownload').mockResolvedValue(undefined);
+        const pdfSpy = vi.spyOn(component, 'openPdfViewer').mockResolvedValue(undefined);
+
+        gdocBtn?.click();
+        (host.querySelector('#btn-child-edit-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-status-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-history-101') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-delete-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-download-101') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-pdf-101') as HTMLButtonElement).click();
+
+        expect(openGoogleDocSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(editSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(statusSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(historySpy).toHaveBeenCalledWith(approvedChildPdf);
+        expect(deleteSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(downloadSpy).toHaveBeenCalledWith(approvedChildPdf);
+        expect(pdfSpy).toHaveBeenCalledWith(approvedChildPdf);
+
+        // READER sees only APPROVED child 101 with strictly read-only PDF view + download
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(host.querySelector('#btn-child-edit-101')).toBeNull();
+        expect(host.querySelector('#btn-child-status-101')).toBeNull();
+        expect(host.querySelector('#btn-child-history-101')).toBeNull();
+        expect(host.querySelector('#btn-child-delete-101')).toBeNull();
+        expect(host.querySelector('#btn-child-gdoc-102')).toBeNull();
+        expect(host.querySelector('#btn-child-pdf-101')).not.toBeNull();
+      });
+
+      it('builds dynamic paginatorReportTemplate distinguishing root rows from total visible documents when children are nested', () => {
+        const extraRoots: Document[] = [104, 105, 106, 107].map((num) => ({
+          ...parentDoc,
+          id: String(num),
+          code: `PO-${num}`,
+          title: `Procedimiento Raíz ${num}`,
+          child_documents: [],
+          parent_document_ids: [],
+        }));
+
+        mockDocumentService.documents.set([
+          parentDoc,
+          approvedChildPdf,
+          draftChildDocx,
+          draftChildPdf,
+          ...extraRoots,
+        ]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        fixture.detectChanges();
+
+        expect(component.filteredDocuments()).toHaveLength(8);
+        expect(component.rootFilteredDocuments()).toHaveLength(5);
+        expect(component.paginatorReportTemplate()).toBe(
+          'Mostrando {first} a {last} de {totalRecords} principales (8 documentos en total)',
+        );
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('.p-paginator-current')?.textContent?.trim()).toBe(
+          'Mostrando 1 a 5 de 5 principales (8 documentos en total)',
+        );
+
+        // Filtering by DRAFT promotes the 2 DRAFT children to root so total === root
+        component.selectedStatus = 'DRAFT';
+        fixture.detectChanges();
+
+        expect(component.filteredDocuments()).toHaveLength(2);
+        expect(component.rootFilteredDocuments()).toHaveLength(2);
+        expect(component.paginatorReportTemplate()).toBe(
+          'Mostrando {first} a {last} de {totalRecords} documentos',
+        );
+        expect(host.querySelector('.p-paginator-current')?.textContent?.trim()).toBe(
+          'Mostrando 1 a 2 de 2 documentos',
+        );
+      });
+    });
+
+    describe('Google Docs Approval Dialog & Full DOCX Lifecycle Integration', () => {
+      const reviewedDocxDoc: Document = {
+        id: '700',
+        code: 'PE-GDOC-700',
+        title: 'Procedimiento Google Docs Revisado',
+        version: 0,
+        status: 'REVIEWED',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-700',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-700/edit',
+        creator_id: 'user-editor-1',
+        created_at: '2026-12-15T10:00:00Z',
+        updated_at: '2026-12-15T11:00:00Z',
+      };
+
+      const reviewedPdfDoc: Document = {
+        id: '701',
+        code: 'PE-PDF-701',
+        title: 'Procedimiento PDF Revisado',
+        version: 0,
+        status: 'REVIEWED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/PE-PDF-701_v00.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'user-editor-1',
+        created_at: '2026-12-15T10:00:00Z',
+        updated_at: '2026-12-15T11:00:00Z',
+      };
+
+      const approvalNoticeText =
+        'Al aprobar este borrador, se generará el PDF oficial, se bloqueará la edición en Google Docs y se archivará el PDF oficial en solo lectura en Google Drive.';
+
+      it('shows Google Docs approval pre-confirmation notice when APPROVED is selected for a REVIEWED DOCX draft', () => {
+        component.currentUserRoles = ['APPROVER'];
+
+        component.openStatusModal(reviewedDocxDoc);
+        component.selectedNewStatus = 'APPROVED';
+        fixture.detectChanges();
+
+        expect(component.isGoogleDocApprovalSelected).toBe(true);
+        expect(document.body.textContent).toContain(approvalNoticeText);
+
+        component.selectedNewStatus = 'DRAFT';
+        expect(component.isGoogleDocApprovalSelected).toBe(false);
+      });
+
+      it('does not render Google Docs approval pre-confirmation notice for DRAFT transition or traditional PDF documents', () => {
+        component.currentUserRoles = ['REVIEWER'];
+        component.openStatusModal(reviewedDocxDoc);
+        fixture.detectChanges();
+
+        expect(component.selectedNewStatus).toBe('DRAFT');
+        expect(component.isGoogleDocApprovalSelected).toBe(false);
+        expect(document.body.textContent).not.toContain(approvalNoticeText);
+
+        component.documentToChange = reviewedPdfDoc;
+        component.selectedNewStatus = 'APPROVED';
+        expect(component.isGoogleDocApprovalSelected).toBe(false);
+      });
+
+      it('displays progress state while approveGoogleDoc() is pending, reloads, and emits success plus warn toast for non-fatal warnings', async () => {
+        component.currentUserRoles = ['APPROVER'];
+        component.openStatusModal(reviewedDocxDoc);
+        component.selectedNewStatus = 'APPROVED';
+        fixture.detectChanges();
+
+        let resolveApproval!: (value: {
+          document_id: number;
+          status: 'APPROVED';
+          file_url: string;
+          drive_file_id: string;
+          docx_drive_file_id: null;
+          pdf_drive_name: string;
+          pdf_read_only_applied: boolean;
+          read_only_applied: boolean;
+          permissions_downgraded: number;
+          warnings: string[];
+        }) => void;
+        const pendingApproval = new Promise<{
+          document_id: number;
+          status: 'APPROVED';
+          file_url: string;
+          drive_file_id: string;
+          docx_drive_file_id: null;
+          pdf_drive_name: string;
+          pdf_read_only_applied: boolean;
+          read_only_applied: boolean;
+          permissions_downgraded: number;
+          warnings: string[];
+        }>((resolve) => {
+          resolveApproval = resolve;
+        });
+        mockDocumentService.approveGoogleDoc.mockReturnValueOnce(pendingApproval);
+        vi.mocked(mockMessageService.add).mockClear();
+
+        const savePromise = component.saveStatus();
+        fixture.detectChanges();
+
+        expect(component.isApprovingGoogleDoc()).toBe(true);
+        expect(document.body.querySelector('p-progressbar')).not.toBeNull();
+        const saveBtn = document.body.querySelector('#btn-save-status') as HTMLButtonElement | null;
+        expect(saveBtn?.disabled).toBe(true);
+        expect(saveBtn?.querySelector('.pi-spinner')).not.toBeNull();
+
+        resolveApproval({
+          document_id: 700,
+          status: 'APPROVED',
+          file_url: 'https://storage.supabase.com/sgc-files/PE-GDOC-700_v00.pdf',
+          drive_file_id: 'drive-pdf-700',
+          docx_drive_file_id: null,
+          pdf_drive_name: '[PE-GDOC-700] Procedimiento Google Docs Revisado (v00).pdf',
+          pdf_read_only_applied: false,
+          read_only_applied: true,
+          permissions_downgraded: 1,
+          warnings: ['Advertencia de restricción en Drive.'],
+        });
+        await savePromise;
+        fixture.detectChanges();
+
+        expect(mockDocumentService.approveGoogleDoc).toHaveBeenCalledWith('700');
+        expect(mockDocumentService.updateDocumentStatus).not.toHaveBeenCalled();
+        expect(mockDocumentService.loadDocuments).toHaveBeenCalled();
+        expect(component.isStatusModalVisible).toBe(false);
+        expect(component.isApprovingGoogleDoc()).toBe(false);
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'success',
+            summary: 'Documento aprobado',
+          }),
+        );
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'warn',
+            summary: 'Advertencia al bloquear Google Docs',
+            detail: 'Advertencia de restricción en Drive.',
+          }),
+        );
+      });
+
+      it('keeps status dialog open, resets loading flags, reloads sync state, and shows Spanish error toast when approveGoogleDoc() rejects', async () => {
+        component.currentUserRoles = ['APPROVER'];
+        component.openStatusModal(reviewedDocxDoc);
+        component.selectedNewStatus = 'APPROVED';
+        fixture.detectChanges();
+
+        mockDocumentService.approveGoogleDoc.mockRejectedValueOnce(
+          new Error(
+            'No se pudo exportar el documento a PDF desde Google Docs. El documento permanece en estado Revisado.',
+          ),
+        );
+        vi.mocked(mockMessageService.add).mockClear();
+        mockDocumentService.loadDocuments.mockClear();
+
+        await component.saveStatus();
+        fixture.detectChanges();
+
+        expect(component.isStatusModalVisible).toBe(true);
+        expect(component.isApprovingGoogleDoc()).toBe(false);
+        expect(component.isUpdatingStatus).toBe(false);
+        expect(mockDocumentService.loadDocuments).toHaveBeenCalled();
+        expect(mockMessageService.add).toHaveBeenCalledWith(
+          expect.objectContaining({
+            severity: 'error',
+            summary: 'Error al aprobar',
+            detail:
+              'No se pudo exportar el documento a PDF desde Google Docs. El documento permanece en estado Revisado.',
+          }),
+        );
+      });
+
+      it('executes full DOCX lifecycle end-to-end: upload DRAFT -> Google Docs edit -> REVIEWED -> APPROVED PDF & READER access', async () => {
+        const storedDocs: Document[] = [];
+        mockDocumentService.documents.set([]);
+        mockDocumentService.loadDocuments.mockImplementation(async () => {
+          mockDocumentService.documents.set(storedDocs.map((d) => ({ ...d })));
+        });
+
+        mockDocumentService.createDocument.mockImplementationOnce(
+          async (_file: File, meta: Partial<Document>) => {
+            const newDoc: Document = {
+              id: '888',
+              code: meta.code ?? 'PE-INT-01',
+              title: meta.title ?? 'Procedimiento Integración',
+              version: 0,
+              status: 'DRAFT',
+              process_area: meta.process_area ?? 'quimica_clinica',
+              file_url: null,
+              source_format: 'DOCX',
+              google_doc_id: 'gdoc-int-1',
+              google_doc_url: 'https://docs.google.com/document/d/gdoc-int-1/edit',
+              creator_id: 'user-editor-1',
+              created_at: '2026-12-16T10:00:00Z',
+              updated_at: '2026-12-16T10:00:00Z',
+            };
+            storedDocs.splice(0, storedDocs.length, newDoc);
+            return 888;
+          },
+        );
+
+        mockDocumentService.updateDocumentStatus.mockImplementationOnce(
+          async (docId: number | string, nextStatus: Document['status']) => {
+            const target = storedDocs.find((d) => String(d.id) === String(docId));
+            if (target) {
+              target.status = nextStatus;
+            }
+          },
+        );
+
+        mockDocumentService.approveGoogleDoc.mockImplementationOnce(async (docId: number | string) => {
+          const target = storedDocs.find((d) => String(d.id) === String(docId));
+          const officialPdfUrl =
+            'https://storage.supabase.com/sgc-files/PE-INT-01_Procedimiento_Integración_v00.pdf';
+          if (target) {
+            target.status = 'APPROVED';
+            target.file_url = officialPdfUrl;
+            target.drive_sync_status = 'SYNCED';
+            target.drive_file_id = 'drive-pdf-int-1';
+            target.docx_drive_file_id = null;
+          }
+          return {
+            document_id: 888,
+            status: 'APPROVED' as const,
+            file_url: officialPdfUrl,
+            drive_file_id: 'drive-pdf-int-1',
+            docx_drive_file_id: null,
+            pdf_drive_name: '[PE-INT-01] Procedimiento Integración (v00).pdf',
+            pdf_read_only_applied: true,
+            read_only_applied: true,
+            permissions_downgraded: 2,
+            warnings: [],
+          };
+        });
+
+        const host = fixture.nativeElement as HTMLElement;
+
+        // Step A: EDITOR uploads .docx -> persisted as DRAFT without file_url
+        component.currentUserRoles = ['EDITOR'];
+        fixture.detectChanges();
+
+        const docxFile = new File(['PK\u0003\u0004'], 'integracion.docx', {
+          type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        });
+        component.openUploadDialog();
+        component.documentForm.patchValue({
+          title: 'Procedimiento Integración',
+          code: 'PE-INT-01',
+          process_area: 'quimica_clinica',
+        });
+        component.onFileSelect({ files: [docxFile] });
+        await component.saveDocument();
+        fixture.detectChanges();
+
+        const draftDoc = component.rootFilteredDocuments()[0];
+        expect(draftDoc).toBeDefined();
+        expect(draftDoc.status).toBe('DRAFT');
+        expect(draftDoc.source_format).toBe('DOCX');
+        expect(draftDoc.file_url).toBeNull();
+        expect(component.getDisplayFormat(draftDoc)).toBe('DOCS');
+        expect(host.querySelector('#badge-format-888')?.textContent?.trim()).toBe('DOCS');
+        expect(component.canEditGoogleDoc(draftDoc, 'EDITOR')).toBe(true);
+        expect(component.canEditGoogleDoc(draftDoc, 'ADMIN')).toBe(true);
+        expect(host.querySelector('#btn-edit-gdoc-888')).not.toBeNull();
+        expect(host.querySelector('#btn-view-888')).toBeNull();
+        expect((host.querySelector('#btn-download-888') as HTMLButtonElement).disabled).toBe(true);
+
+        const windowOpenSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+        try {
+          component.openGoogleDoc(draftDoc);
+          expect(windowOpenSpy).toHaveBeenCalledWith(
+            'https://docs.google.com/document/d/gdoc-int-1/edit',
+            '_blank',
+            'noopener,noreferrer',
+          );
+        } finally {
+          windowOpenSpy.mockRestore();
+        }
+
+        // READER-only cannot view or edit DRAFT DOCX
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments()).toHaveLength(0);
+        expect(component.canEditGoogleDoc(draftDoc, ['READER'])).toBe(false);
+
+        // Step B: REVIEWER transitions DRAFT -> REVIEWED; DOCS badge and edit remain active
+        component.currentUserRoles = ['REVIEWER'];
+        fixture.detectChanges();
+        component.openStatusModal(component.rootFilteredDocuments()[0]);
+        component.selectedNewStatus = 'REVIEWED';
+        await component.saveStatus();
+        fixture.detectChanges();
+
+        const reviewedDoc = component.rootFilteredDocuments()[0];
+        expect(reviewedDoc.status).toBe('REVIEWED');
+        expect(component.getDisplayFormat(reviewedDoc)).toBe('DOCS');
+        expect(component.canEditGoogleDoc(reviewedDoc, 'REVIEWER')).toBe(true);
+        expect(host.querySelector('#btn-edit-gdoc-888')).not.toBeNull();
+
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments()).toHaveLength(0);
+
+        // Step C: APPROVER approves via approveGoogleDoc() -> official PDF, DOCS->PDF flip, READER view
+        component.currentUserRoles = ['APPROVER'];
+        fixture.detectChanges();
+        component.openStatusModal(component.rootFilteredDocuments()[0]);
+        component.selectedNewStatus = 'APPROVED';
+        fixture.detectChanges();
+        expect(document.body.textContent).toContain(approvalNoticeText);
+
+        await component.saveStatus();
+        fixture.detectChanges();
+
+        const approvedDoc = component.rootFilteredDocuments()[0];
+        expect(approvedDoc.status).toBe('APPROVED');
+        expect(approvedDoc.file_url).toBe(
+          'https://storage.supabase.com/sgc-files/PE-INT-01_Procedimiento_Integración_v00.pdf',
+        );
+        expect(approvedDoc.drive_sync_status).toBe('SYNCED');
+        expect(approvedDoc.drive_file_id).toBe('drive-pdf-int-1');
+        expect(approvedDoc.docx_drive_file_id).toBeNull();
+        expect(component.getDisplayFormat(approvedDoc)).toBe('PDF');
+        expect(host.querySelector('#badge-format-888')?.textContent?.trim()).toBe('PDF');
+        expect(host.querySelector('#badge-format-888 .pi-file-pdf')).not.toBeNull();
+        expect(component.canEditGoogleDoc(approvedDoc, 'APPROVER')).toBe(false);
+        expect(host.querySelector('#btn-edit-gdoc-888')).toBeNull();
+        const eyeBtn = host.querySelector('#btn-view-888') as HTMLButtonElement | null;
+        expect(eyeBtn).not.toBeNull();
+        expect(eyeBtn?.disabled).toBe(false);
+        expect((host.querySelector('#btn-download-888') as HTMLButtonElement).disabled).toBe(false);
+
+        // READER-only can now view and download the approved PDF, with no Google Docs access
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments()).toHaveLength(1);
+        expect(component.canEditGoogleDoc(approvedDoc, ['READER'])).toBe(false);
+        expect(host.querySelector('#btn-edit-gdoc-888')).toBeNull();
+        expect((host.querySelector('#btn-view-888') as HTMLButtonElement).disabled).toBe(false);
+        expect((host.querySelector('#btn-download-888') as HTMLButtonElement).disabled).toBe(false);
       });
     });
   });
