@@ -367,6 +367,16 @@ serve(async (req: Request): Promise<Response> => {
     return jsonResponse({ skipped: true }, 200);
   }
 
+  const isAlreadySynced =
+    record.drive_sync_status === "SYNCED" && Boolean(record.drive_file_id?.trim());
+
+  if (isAlreadySynced) {
+    console.log(
+      `[sync-document-to-drive] Skipping document ${record.id}: already synced to Google Drive (drive_file_id=${record.drive_file_id})`,
+    );
+    return jsonResponse({ skipped: true, reason: "already_synced" }, 200);
+  }
+
   const isStatusTransitionToApproved =
     payload.type === "UPDATE" &&
     isApprovedStatus(record.status) &&

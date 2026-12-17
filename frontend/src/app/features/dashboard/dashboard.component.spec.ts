@@ -723,8 +723,28 @@ describe('DashboardComponent', () => {
       expect(component.pendingDetails).toEqual([]);
     });
 
-    it('should render the dashboard date filter and sync valid/invalid state without altering metrics calls', async () => {
+    it('should hide date filter for non-Admin users and render/sync it for Admin users', async () => {
       const host = fixture.nativeElement as HTMLElement;
+
+      // Default mockUser is READER-only (isAdmin === false): filter bar must NOT render
+      expect(component.isAdmin).toBe(false);
+      expect(host.querySelector('#dashboard-date-filter')).toBeNull();
+      expect(host.querySelector('app-dashboard-date-filter')).toBeNull();
+
+      const metricsCountBeforeReaderChange =
+        mockDashboardService.getDashboardMetrics.mock.calls.length;
+      component.onDateRangeChange({ startDate: new Date(2025, 0, 1), endDate: new Date(2025, 0, 31) });
+      expect(mockDashboardService.getDashboardMetrics.mock.calls.length).toBe(
+        metricsCountBeforeReaderChange,
+      );
+
+      // Reset range & switch to Admin user (isAdmin === true): filter bar renders and syncs
+      component.onDateRangeChange({ startDate: null, endDate: null });
+      mockAuthService.getCurrentUserProfile.mockResolvedValueOnce({ ...mockAdminUser });
+      await component.loadPendingDocuments();
+      fixture.detectChanges();
+
+      expect(component.isAdmin).toBe(true);
       expect(host.querySelector('#dashboard-date-filter')).not.toBeNull();
       expect(component.dateRange()).toEqual({ startDate: null, endDate: null });
       expect(component.hasActiveDateFilter()).toBe(false);
@@ -741,7 +761,7 @@ describe('DashboardComponent', () => {
       expect(component.dateRange().endDate).not.toBeNull();
       expect(component.isDateRangeInvalid()).toBe(false);
       expect(mockDashboardService.getDashboardMetrics.mock.calls.length).toBe(
-        initialMetricsCallCount,
+        initialMetricsCallCount + 1,
       );
 
       // Simulate invalid custom range in child filter and verify parent preserves last valid range
@@ -754,7 +774,10 @@ describe('DashboardComponent', () => {
       fixture.detectChanges();
 
       expect(component.isDateRangeInvalid()).toBe(true);
-      expect(component.dateRange()).not.toEqual({ startDate: new Date(2025, 0, 20), endDate: new Date(2025, 0, 5) });
+      expect(component.dateRange()).not.toEqual({
+        startDate: new Date(2025, 0, 20),
+        endDate: new Date(2025, 0, 5),
+      });
       expect(lastValidRange.startDate).not.toBeNull();
 
       // Clear via UI button

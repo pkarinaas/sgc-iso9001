@@ -37,6 +37,7 @@ import { DatePicker } from 'primeng/datepicker';
 import { Select } from 'primeng/select';
 import { DialogModule } from 'primeng/dialog';
 import { FileUpload, FileUploadModule } from 'primeng/fileupload';
+import { ProgressBar } from 'primeng/progressbar';
 import { PrimeNG } from 'primeng/config';
 import { ToastModule } from 'primeng/toast';
 import { ConfirmDialog } from 'primeng/confirmdialog';
@@ -47,13 +48,23 @@ import autoTable from 'jspdf-autotable';
 import * as XLSX from 'xlsx';
 import { saveAs } from 'file-saver';
 import { AuthService } from '../../../core/services/auth.service';
-import { DocumentService } from '../../../core/services/document.service';
+import {
+  detectDocumentSourceFormat,
+  DocumentService,
+} from '../../../core/services/document.service';
 import { ProcessService } from '../../../core/services/process.service';
 import { DocumentHistoryDrawerComponent } from '../document-history-drawer/document-history-drawer.component';
+import { RelatedDocumentsSubtableComponent } from './related-documents-subtable.component';
+import {
+  buildPdfTreeRows,
+  formatAssociatedDocumentCodes,
+} from './document-export.utils';
 import type {
   Document,
+  DocumentSourceFormat,
   DocumentStatus,
   DriveSyncSnapshot,
+  RelatedDocumentSummary,
 } from '../../../core/models/document.model';
 import type { Process } from '../../../core/models/process.model';
 
@@ -78,6 +89,17 @@ export interface FileSelectionEvent {
 export interface ProcessFilterOption {
   name: string;
   code: string | null;
+}
+
+export interface RelatedDocumentOption {
+  id: number;
+  code: string;
+  title: string;
+  version: number;
+  status: DocumentStatus;
+  versionLabel: string;
+  statusLabel: string;
+  chipLabel: string;
 }
 
 /**
@@ -110,12 +132,14 @@ export interface ProcessFilterOption {
     Select,
     DialogModule,
     FileUploadModule,
+    ProgressBar,
     ToastModule,
     ConfirmDialog,
     Tooltip,
     SharedModule,
     NgxExtendedPdfViewerModule,
     DocumentHistoryDrawerComponent,
+    RelatedDocumentsSubtableComponent,
   ],
   providers: [MessageService, ConfirmationService],
 })
@@ -168,17 +192,19 @@ export class DocumentListComponent implements OnInit {
   static readonly DRIVE_SYNC_POLL_MAX_ATTEMPTS = 15;
 
   /** Active per-document polling timers keyed by stringified document ID. */
-  private readonly activeDriveSyncPollers = new Map<
-    string,
-    ReturnType<typeof setTimeout> | null
-  >();
+  private readonly activeDriveSyncPollers = new Map<string, ReturnType<typeof setTimeout> | null>();
 
   /** Set to true once the component is destroyed so async callbacks exit safely. */
   private isDestroyed = false;
 
   constructor() {
+    const codeChangesSub = this.documentForm.controls.code.valueChanges.subscribe((rawCode) => {
+      this.syncUploadInheritedRelationsForCode(rawCode);
+    });
+
     this.destroyRef.onDestroy(() => {
       this.isDestroyed = true;
+      codeChangesSub.unsubscribe();
       this.clearAllDriveSyncPollers();
     });
   }
@@ -227,6 +253,9 @@ export class DocumentListComponent implements OnInit {
   /** Controls the visibility of the PDF viewer dialog modal. */
   isPdfViewerVisible = false;
 
+  /** Map of expanded parent document IDs (`dataKey="id"`) in the repository table. */
+  expandedRows: Record<string, boolean> = {};
+
   /** True while the temporary signed URL is being generated. */
   isLoadingPdf = false;
 
@@ -266,6 +295,12 @@ export class DocumentListComponent implements OnInit {
   /** True while the status update request is in-flight. */
   isUpdatingStatus = false;
 
+  /** True while an editable Google Docs draft is being exported, locked, and approved. */
+  readonly isApprovingGoogleDoc = signal<boolean>(false);
+
+  /** Step indicator shown inside the status modal while `approve-google-doc` runs. */
+  readonly approvalProgressMessage = signal<string>('');
+
   /** Allowed status transitions according to ISO 9001 workflow. */
   readonly allowedTransitions: Record<DocumentStatus, { label: string; value: DocumentStatus }[]> =
     {
@@ -284,11 +319,32 @@ export class DocumentListComponent implements OnInit {
 
   // Form constants
 
-  /** Maximum allowed PDF file size in bytes (5 MB). */
-  static readonly MAX_FILE_SIZE_BYTES = 5_242_880;
+  /** Maximum allowed document file size in bytes (10 MB). */
+  static readonly MAX_FILE_SIZE_BYTES = 10_485_760;
+
+  /** Detected source format (`'PDF'` or `'DOCX'`) of the currently selected upload file. */
+  readonly selectedUploadFormat = signal<DocumentSourceFormat | null>(null);
+
+  /** Client-side validation error message shown inline below the file picker. */
+  readonly fileValidationError = signal<string | null>(null);
+
+  /** Active step message displayed alongside the progress indicator while submitting. */
+  readonly uploadProgressStep = signal<string>('');
 
   /** Process code of the document currently opened in the edit modal. */
   private readonly editingDocumentProcess = signal<string | null>(null);
+
+  /** Reactive reference to the document currently opened in the edit modal. */
+  private readonly editingDocumentSignal = signal<Document | null>(null);
+
+  /** Child IDs pre-populated for the upload modal (preserved across status filters). */
+  private readonly uploadPreselectedChildIds = signal<number[]>([]);
+
+  /** Positive ID of the prior version matched by the upload modal's `code` field, if any. */
+  private matchedPreviousVersionId: number | null = null;
+
+  /** True once the user manually edits child associations in the upload modal. */
+  private hasManuallyEditedUploadRelations = false;
 
   /** Active processes available when uploading a new document. */
   readonly uploadProcessOptions = computed<Process[]>(() => this.processService.activeProcesses());
@@ -299,13 +355,34 @@ export class DocumentListComponent implements OnInit {
     return this.processService.getSelectableProcesses(currentCode ? [currentCode] : []);
   });
 
+  /** Candidate child documents available in the Upload / New Version modal. */
+  readonly uploadChildDocumentOptions = computed<RelatedDocumentOption[]>(() =>
+    this.buildChildDocumentOptions(null, this.uploadPreselectedChildIds()),
+  );
+
+  /** Candidate child documents available in the Edit Document modal (excluding self and cycles). */
+  readonly editChildDocumentOptions = computed<RelatedDocumentOption[]>(() => {
+    const editingDoc = this.editingDocumentSignal();
+    const editingId = editingDoc ? this.toPositiveInt(editingDoc.id) : null;
+    const linkedIds = this.normalizeChildIds((editingDoc?.child_documents ?? []).map((c) => c.id));
+    return this.buildChildDocumentOptions(editingId, linkedIds);
+  });
+
   // Reactive form for uploading new document
 
   readonly documentForm = this.fb.group({
     title: ['', [Validators.required]],
     code: [''],
     process_area: ['', [Validators.required]],
-    file: [null as File | null, [Validators.required, DocumentListComponent.fileSizeValidator]],
+    childDocumentIds: [[] as number[]],
+    file: [
+      null as File | null,
+      [
+        Validators.required,
+        DocumentListComponent.fileFormatValidator,
+        DocumentListComponent.fileSizeValidator,
+      ],
+    ],
   });
 
   // Reactive form for editing existing document metadata
@@ -314,7 +391,20 @@ export class DocumentListComponent implements OnInit {
     title: ['', [Validators.required]],
     code: [''],
     process_area: ['', [Validators.required]],
+    childDocumentIds: [[] as number[]],
   });
+
+  /**
+   * Synchronous validator that rejects files whose extension/MIME type is neither PDF nor Word (`.docx`).
+   *
+   * @param control - The reactive form control holding the `File` object.
+   * @returns `{ invalidFormat: true }` when the file format is unsupported, or `null`.
+   */
+  static fileFormatValidator(control: AbstractControl): ValidationErrors | null {
+    const file = control.value as File | null;
+    if (!file || !(file instanceof File)) return null;
+    return detectDocumentSourceFormat(file) !== null ? null : { invalidFormat: true };
+  }
 
   /**
    * Synchronous validator that rejects files exceeding `MAX_FILE_SIZE_BYTES`.
@@ -342,6 +432,7 @@ export class DocumentListComponent implements OnInit {
 
   set selectedStatus(value: DocumentStatus | null) {
     this._selectedStatus.set(value);
+    this.pruneExpandedRows();
   }
 
   private readonly _selectedProcess = signal<string | null>(null);
@@ -378,15 +469,21 @@ export class DocumentListComponent implements OnInit {
 
   private readonly _displayedDocuments = computed(() => {
     const all = this.documentService.documents();
-    const status = this._selectedStatus();
+    const readerOnly = this.isReaderOnly();
+    const status = readerOnly ? null : this._selectedStatus();
     const selectedProcess = this._selectedProcess()?.trim().toLowerCase() ?? null;
 
     return all.filter((doc) => {
-      if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+      if (readerOnly && doc.status !== 'APPROVED') {
         return false;
       }
-      if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
-        return false;
+      if (!readerOnly) {
+        if (status !== 'OBSOLETE' && doc.status === 'OBSOLETE') {
+          return false;
+        }
+        if (status !== 'DISCONTINUED' && doc.status === 'DISCONTINUED') {
+          return false;
+        }
       }
       if (selectedProcess) {
         return (doc.process_area ?? '').trim().toLowerCase() === selectedProcess;
@@ -414,10 +511,128 @@ export class DocumentListComponent implements OnInit {
     { label: 'Dado de baja', value: 'DISCONTINUED' },
   ];
 
+  private readonly _startDate = signal<Date | null>(null);
+  private readonly _endDate = signal<Date | null>(null);
+
   /** Date range filter values. */
-  startDate: Date | null = null;
-  endDate: Date | null = null;
+  get startDate(): Date | null {
+    return this._startDate();
+  }
+  set startDate(value: Date | null) {
+    this._startDate.set(value);
+  }
+
+  get endDate(): Date | null {
+    return this._endDate();
+  }
+  set endDate(value: Date | null) {
+    this._endDate.set(value);
+  }
+
   readonly datePickerInputStyle = { height: '42px' };
+
+  /**
+   * Full flat filtered document list (search, process, status, date range, and READER isolation).
+   * Preserved as the flat source for Master List PDF and Excel exports.
+   */
+  readonly filteredDocuments = computed<Document[]>(() => {
+    const base = this._displayedDocuments();
+    const readerOnly = this.isReaderOnly();
+    const activeStatus = readerOnly ? null : this._selectedStatus();
+    const searchQuery = this.globalFilterValue().trim().toLowerCase();
+    const start = this._startDate();
+    const end = this._endDate();
+
+    return base.filter((doc) => {
+      if (activeStatus !== null && doc.status !== activeStatus) {
+        return false;
+      }
+
+      if (searchQuery) {
+        const matchesCode = (doc.code ?? '').toLowerCase().includes(searchQuery);
+        const matchesTitle = (doc.title ?? '').toLowerCase().includes(searchQuery);
+        if (!matchesCode && !matchesTitle) {
+          return false;
+        }
+      }
+
+      if (start || end) {
+        if (!doc.updated_at) {
+          return false;
+        }
+        const rowDate = new Date(doc.updated_at);
+        if (Number.isNaN(rowDate.getTime())) {
+          return false;
+        }
+        rowDate.setHours(0, 0, 0, 0);
+
+        if (start) {
+          const minDate = new Date(start);
+          minDate.setHours(0, 0, 0, 0);
+          if (rowDate < minDate) {
+            return false;
+          }
+        }
+
+        if (end) {
+          const maxDate = new Date(end);
+          maxDate.setHours(23, 59, 59, 999);
+          if (rowDate > maxDate) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    });
+  });
+
+  /**
+   * Root-level rows bound to the repository `<p-table>`.
+   * Excludes child documents whenever at least one of their parent documents is also visible in
+   * `filteredDocuments()`, preventing duplicate top-level rows while automatically promoting
+   * children to root level whenever active filters (or READER visibility) exclude their parents.
+   */
+  readonly rootFilteredDocuments = computed<Document[]>(() => {
+    const filtered = this.filteredDocuments();
+    const visibleIds = new Set(filtered.map((doc) => String(doc.id)));
+
+    return filtered.filter((doc) => {
+      const parentIds = doc.parent_document_ids;
+      if (!Array.isArray(parentIds) || parentIds.length === 0) {
+        return true;
+      }
+      const docId = String(doc.id);
+      const hasVisibleParent = parentIds.some((parentId) => {
+        const parentIdStr = String(parentId);
+        return parentIdStr !== docId && visibleIds.has(parentIdStr);
+      });
+      return !hasVisibleParent;
+    });
+  });
+
+  /**
+   * Dynamic PrimeNG paginator report template distinguishing root rows from total
+   * visible documents when child documents are nested under visible parents.
+   */
+  readonly paginatorReportTemplate = computed<string>(() => {
+    const totalCount = this.filteredDocuments().length;
+    const rootCount = this.rootFilteredDocuments().length;
+
+    if (totalCount > rootCount) {
+      return `Mostrando {first} a {last} de {totalRecords} principales (${totalCount} documentos en total)`;
+    }
+
+    return 'Mostrando {first} a {last} de {totalRecords} documentos';
+  });
+
+  /** Bound predicate helpers forwarded to `RelatedDocumentsSubtableComponent`. */
+  readonly childCanEdit = (doc: Document): boolean => this.canEdit(doc);
+  readonly childCanEditGoogleDoc = (doc: Document): boolean => this.canEditGoogleDoc(doc);
+  readonly childCanChangeStatus = (doc: Document): boolean => this.canChangeStatus(doc);
+  readonly childCanDelete = (doc: Document): boolean => this.canDelete(doc);
+  readonly childGetDisplayFormat = (doc: Document): 'DOCS' | 'PDF' => this.getDisplayFormat(doc);
+  readonly childGetDownloadTooltip = (doc: Document): string => this.getDownloadTooltip(doc);
 
   /** Menu items for the export dropdown popup menu. */
   exportMenuItems: MenuItem[] = [];
@@ -474,6 +689,9 @@ export class DocumentListComponent implements OnInit {
       const legacyRole = await this.authService.getUserRole();
       this.currentUserRoles = legacyRole ? [legacyRole] : [];
     }
+    if (this.isReaderOnly()) {
+      this.selectedStatus = null;
+    }
     await Promise.all([
       this.documentService.loadDocuments(),
       this.processService.getProcesses(true).catch(() => []),
@@ -498,11 +716,7 @@ export class DocumentListComponent implements OnInit {
   }
 
   /** Handles changes to the process filter dropdown and ensures the dropdown closes. */
-  onProcessChange(
-    event: { value: string | null },
-    dt?: Table,
-    processSelect?: Select,
-  ): void {
+  onProcessChange(event: { value: string | null }, dt?: Table, processSelect?: Select): void {
     this.selectedProcess = event.value;
     (dt ?? this.documentsTable)?.filter(event.value, 'process_area', 'processEquals');
     (processSelect ?? this.processSelect)?.hide();
@@ -584,21 +798,25 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Retrieves the current document set displayed in the table (filtered or full list).
+   * Retrieves the current flat filtered document set for Master List PDF and Excel exports.
+   * Preserves both root and associated child documents so tree/flat exports stay complete.
    *
    * @returns Array of documents to export.
    */
   getDocumentsToExport(): Document[] {
-    return this.documentsTable?.filteredValue ?? this.displayedDocuments;
+    return this.filteredDocuments();
   }
 
   /**
-   * Exports the currently displayed document list into a PDF document using jsPDF and jspdf-autotable.
+   * Exports the currently displayed document list into a tree-structured PDF document
+   * using jsPDF and jspdf-autotable, nesting associated child documents under their root parent.
    */
   exportPdf(): void {
     const docs = this.getDocumentsToExport();
     const doc = new jsPDF();
     const activeProcess = this.selectedProcess?.trim() || null;
+    const readerOnly = this.isReaderOnly();
+    const treeRows = buildPdfTreeRows(docs, { readerOnly });
 
     // Header title and metadata
     doc.setFontSize(16);
@@ -614,21 +832,34 @@ export class DocumentListComponent implements OnInit {
     }
 
     const head = [['Código', 'Título', 'Proceso', 'Versión', 'Estado', 'Fecha']];
-    const body = docs.map((d) => [
-      d.code || 'S/C',
-      d.title || '',
-      this.getProcessAreaLabel(d.process_area),
-      this.formatVersion(d.version),
-      this.getStatusLabel(d.status),
-      this.getFormattedDocumentDate(d),
-    ]);
+    const body = treeRows.map((row) =>
+      row.isChild
+        ? [
+            `- ${row.code || 'S/C'}`,
+            row.title || '',
+            row.processArea?.trim() ? this.getProcessAreaLabel(row.processArea) : '-',
+            this.formatVersion(row.version),
+            this.getStatusLabel(row.status),
+            this.getFormattedDocumentDate(row.dateSource),
+          ]
+        : [
+            row.code || 'S/C',
+            row.title || '',
+            this.getProcessAreaLabel(row.processArea),
+            this.formatVersion(row.version),
+            this.getStatusLabel(row.status),
+            this.getFormattedDocumentDate(row.dateSource),
+          ],
+    );
 
     autoTable(doc, {
       head,
       body,
       startY: activeProcess ? 40 : 35,
+      rowPageBreak: 'avoid',
       styles: {
-        fontSize: 8,
+        fontSize: 9,
+        textColor: [30, 41, 59],
         cellPadding: 3,
         overflow: 'linebreak',
       },
@@ -638,7 +869,45 @@ export class DocumentListComponent implements OnInit {
         fontStyle: 'bold',
       },
       alternateRowStyles: {
-        fillColor: [248, 250, 252],
+        fillColor: [255, 255, 255],
+      },
+      didParseCell: (hookData) => {
+        if (hookData.section !== 'body') {
+          return;
+        }
+        const treeRow = treeRows[hookData.row.index];
+        if (!treeRow?.isChild) {
+          return;
+        }
+        hookData.cell.styles.fillColor = [248, 250, 252];
+        hookData.cell.styles.fontSize = 8;
+        hookData.cell.styles.textColor = [71, 85, 105];
+        if (hookData.column.index === 0) {
+          hookData.cell.styles.cellPadding = {
+            top: 2.5,
+            right: 3,
+            bottom: 2.5,
+            left: 3 + Math.min(treeRow.depth, 3) * 6,
+          };
+        }
+      },
+      didDrawCell: (hookData) => {
+        if (hookData.section !== 'body' || hookData.column.index !== 0) {
+          return;
+        }
+        const treeRow = treeRows[hookData.row.index];
+        if (!treeRow?.isChild) {
+          return;
+        }
+        const lineX = hookData.cell.x + 2.5 + Math.min(treeRow.depth - 1, 2) * 4;
+        doc.setDrawColor(159, 18, 57); // #9f1239
+        doc.setLineWidth(0.6);
+        doc.line(
+          lineX,
+          hookData.cell.y + 1,
+          lineX,
+          hookData.cell.y + hookData.cell.height - 1,
+        );
       },
     });
 
@@ -646,20 +915,37 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Exports the currently displayed document list into an Excel workbook (.xlsx) using xlsx and file-saver.
+   * Exports the currently displayed document list into a flat Excel workbook (.xlsx)
+   * with a `Documentos Asociados` column preserving native filtering and sorting.
    */
   exportExcel(): void {
     const docs = this.getDocumentsToExport();
+    const readerOnly = this.isReaderOnly();
+    const visibleIds = new Set(docs.map((d) => String(d.id)));
     const data = docs.map((d) => ({
-      'Código': d.code || 'S/C',
-      'Título': d.title || '',
-      'Proceso': this.getProcessAreaLabel(d.process_area),
-      'Versión': this.formatVersion(d.version),
-      'Estado': this.getStatusLabel(d.status),
-      'Fecha': this.getFormattedDocumentDate(d),
+      Código: d.code || 'S/C',
+      Título: d.title || '',
+      'Documentos Asociados': formatAssociatedDocumentCodes(
+        d.child_documents,
+        readerOnly,
+        visibleIds,
+      ),
+      Proceso: this.getProcessAreaLabel(d.process_area),
+      Versión: this.formatVersion(d.version),
+      Estado: this.getStatusLabel(d.status),
+      Fecha: this.getFormattedDocumentDate(d),
     }));
 
     const worksheet = XLSX.utils.json_to_sheet(data);
+    worksheet['!cols'] = [
+      { wch: 16 },
+      { wch: 46 },
+      { wch: 32 },
+      { wch: 24 },
+      { wch: 10 },
+      { wch: 16 },
+      { wch: 12 },
+    ];
     const workbook = XLSX.utils.book_new();
     XLSX.utils.book_append_sheet(workbook, worksheet, 'Listado Maestro');
 
@@ -728,6 +1014,161 @@ export class DocumentListComponent implements OnInit {
     this.isPdfViewerVisible = false;
     this.currentPdfUrl = null;
     this.cdr.markForCheck();
+  }
+
+  /**
+   * Returns child documents visible to the active user:
+   * - `READER`-only users see strictly `'APPROVED'` children.
+   * - When an explicit status filter is active, only children matching that status are returned.
+   * - Otherwise (`Todos los estados`), excludes `'OBSOLETE'` and `'DISCONTINUED'` children.
+   */
+  getVisibleChildDocuments(doc: Document): RelatedDocumentSummary[] {
+    const children = doc.child_documents ?? [];
+    if (this.isReaderOnly()) {
+      return children.filter((child) => child.status === 'APPROVED');
+    }
+    const activeStatus = this._selectedStatus();
+    if (activeStatus !== null) {
+      return children.filter((child) => child.status === activeStatus);
+    }
+    return children.filter(
+      (child) => child.status !== 'OBSOLETE' && child.status !== 'DISCONTINUED',
+    );
+  }
+
+  /**
+   * Collapses any currently expanded rows whose visible child count has dropped to `0`
+   * after a status filter change.
+   */
+  private pruneExpandedRows(): void {
+    const tableKeys = this.documentsTable?.expandedRowKeys ?? {};
+    const mergedKeys = { ...this.expandedRows, ...tableKeys };
+    const activeKeys = Object.keys(mergedKeys).filter((key) => mergedKeys[key]);
+    if (activeKeys.length === 0) {
+      return;
+    }
+
+    const docsById = new Map(
+      this.documentService.documents().map((doc) => [String(doc.id), doc]),
+    );
+    const nextExpanded: Record<string, boolean> = {};
+    for (const key of activeKeys) {
+      const doc = docsById.get(key);
+      if (doc && this.getVisibleChildDocuments(doc).length > 0) {
+        nextExpanded[key] = true;
+      }
+    }
+
+    this.expandedRows = nextExpanded;
+    if (this.documentsTable) {
+      this.documentsTable.expandedRowKeys = { ...nextExpanded };
+    }
+  }
+
+  /** Returns the number of child documents linked to a parent document row. */
+  getChildCount(doc: Document): number {
+    return this.getVisibleChildDocuments(doc).length;
+  }
+
+  /** Builds a localized Spanish tooltip and ARIA label for row expansion toggles. */
+  getExpandTooltip(doc: Document): string {
+    const count = this.getChildCount(doc);
+    return count === 1 ? 'Ver 1 documento asociado' : `Ver ${count} documentos asociados`;
+  }
+
+  /**
+   * Resolves a full `Document` entry for an expanded child row, notifying cleanly if unavailable.
+   */
+  private resolveChildDocument(child: RelatedDocumentSummary): Document | null {
+    const fullDoc = this.documentService
+      .documents()
+      .find((doc) => String(doc.id) === String(child.id));
+
+    if (!fullDoc) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Documento no disponible',
+        detail:
+          'No se encontró el documento asociado en el repositorio actual o no tienes permisos para abrirlo.',
+        life: 5000,
+      });
+      return null;
+    }
+
+    return fullDoc;
+  }
+
+  /**
+   * Opens the secure PDF viewer for an expanded child document by resolving
+   * its full `Document` entry from `documentService.documents()`.
+   *
+   * @param child - Summary entry from the expanded subtable.
+   */
+  async openRelatedDocumentPdf(child: RelatedDocumentSummary): Promise<void> {
+    const fullDoc = this.resolveChildDocument(child);
+    if (!fullDoc) {
+      return;
+    }
+
+    if (!fullDoc.file_url) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Archivo no disponible',
+        detail: 'El documento asociado no tiene un archivo PDF disponible para visualizar.',
+        life: 5000,
+      });
+      return;
+    }
+
+    await this.openPdfViewer(fullDoc);
+  }
+
+  /** Opens the edit metadata modal for an expanded child document. */
+  onChildEdit(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canEdit(fullDoc)) {
+      this.openEditDocumentModal(fullDoc);
+    }
+  }
+
+  /** Downloads a watermarked PDF copy for an expanded child document. */
+  async onChildDownload(child: RelatedDocumentSummary): Promise<void> {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc) {
+      await this.onDownload(fullDoc);
+    }
+  }
+
+  /** Opens the editable Google Docs draft for an expanded child document. */
+  onChildOpenGoogleDoc(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc) {
+      this.openGoogleDoc(fullDoc);
+    }
+  }
+
+  /** Opens the lifecycle status transition modal for an expanded child document. */
+  onChildChangeStatus(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canChangeStatus(fullDoc)) {
+      this.openStatusModal(fullDoc);
+    }
+  }
+
+  /** Opens the ISO 9001 traceability drawer for an expanded child document. */
+  onChildOpenHistory(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canViewAuditHistory()) {
+      this.openHistoryDrawer(fullDoc);
+    }
+  }
+
+  /** Opens delete confirmation for an expanded child document. */
+  onChildDelete(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canDelete(fullDoc)) {
+      this.confirmDelete(fullDoc);
+    }
   }
 
   // PDF Viewer security event listeners
@@ -830,10 +1271,17 @@ export class DocumentListComponent implements OnInit {
    * Opens the upload document modal dialog after resetting the form.
    */
   openUploadDialog(): void {
+    this.matchedPreviousVersionId = null;
+    this.hasManuallyEditedUploadRelations = false;
+    this.uploadPreselectedChildIds.set([]);
+    this.selectedUploadFormat.set(null);
+    this.fileValidationError.set(null);
+    this.uploadProgressStep.set('');
     this.documentForm.reset({
       title: '',
       code: '',
       process_area: '',
+      childDocumentIds: [],
       file: null,
     });
     this.fileUpload?.clear();
@@ -841,38 +1289,109 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Closes the upload document modal dialog.
+   * Closes the upload document modal dialog unless an upload/conversion is in flight.
    */
   closeUploadDialog(): void {
+    if (this.isSubmitting) {
+      return;
+    }
     this.isDialogVisible = false;
+    this.selectedUploadFormat.set(null);
+    this.fileValidationError.set(null);
+    this.uploadProgressStep.set('');
   }
 
   /**
-   * Captures the selected file from the PrimeNG FileUpload component
-   * and assigns it to the `file` form control.
+   * Marks upload child associations as user-edited so subsequent `code` changes
+   * do not overwrite explicit selections.
+   */
+  onUploadChildDocumentsChange(): void {
+    this.hasManuallyEditedUploadRelations = true;
+  }
+
+  /**
+   * Resolves selected child document IDs to concise chip labels for `<p-select [multiple]="true">`.
+   */
+  getSelectedChildLabels(
+    selectedIds: readonly number[] | null | undefined,
+    options: readonly RelatedDocumentOption[],
+  ): string[] {
+    if (!Array.isArray(selectedIds) || selectedIds.length === 0) {
+      return [];
+    }
+    const labelById = new Map<number, string>();
+    for (const option of options) {
+      labelById.set(option.id, option.chipLabel);
+    }
+    return selectedIds
+      .map((id) => labelById.get(id) ?? String(id))
+      .filter((label) => label.length > 0);
+  }
+
+  /**
+   * Validates and captures the selected PDF or `.docx` file from PrimeNG FileUpload,
+   * clearing invalid selections and surfacing inline Spanish validation feedback.
    *
    * @param event - The selection event emitted by p-fileupload.
    */
   onFileSelect(event: FileSelectionEvent | File | null | undefined): void {
     const file =
-      event instanceof File
-        ? event
-        : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
+      event instanceof File ? event : (event?.files?.[0] ?? event?.currentFiles?.[0] ?? null);
 
-    if (file) {
-      this.documentForm.patchValue({ file });
-      this.documentForm.get('file')?.markAsDirty();
-      this.documentForm.get('file')?.updateValueAndValidity();
+    if (!file) {
+      return;
     }
+
+    const format = detectDocumentSourceFormat(file);
+    const fileControl = this.documentForm.get('file');
+
+    if (format === null) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set(
+        'Formato no permitido. Seleccioná un archivo PDF (.pdf) o Word (.docx).',
+      );
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    if (file.size <= 0) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set('El archivo seleccionado está vacío.');
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    if (file.size > DocumentListComponent.MAX_FILE_SIZE_BYTES) {
+      this.fileUpload?.clear();
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set('El archivo supera el límite máximo permitido de 10 MB.');
+      this.documentForm.patchValue({ file: null });
+      fileControl?.markAsTouched();
+      fileControl?.updateValueAndValidity();
+      return;
+    }
+
+    this.fileValidationError.set(null);
+    this.selectedUploadFormat.set(format);
+    this.documentForm.patchValue({ file });
+    fileControl?.markAsDirty();
+    fileControl?.updateValueAndValidity();
   }
 
   /**
-   * Handles document form submission: uploads the PDF to Storage and saves
-   * the metadata to the database via `DocumentService.createDocument()`.
+   * Handles document form submission: uploads a `.pdf` to Storage or imports a `.docx`
+   * draft into Google Docs via `DocumentService.createDocument()`, then synchronizes
+   * selected child document relations.
    *
-   * On success, shows a toast notification, closes the modal, resets the form,
-   * and refreshes the documents table.
-   * On failure, shows an error toast with the underlying message.
+   * On success, shows a toast notification (plus any non-fatal permission warnings),
+   * closes the modal, resets the form, and refreshes the documents table.
+   * On failure, keeps the modal open with preserved inputs and displays a localized error toast.
    */
   async saveDocument(): Promise<void> {
     if (this.documentForm.invalid || this.isSubmitting) {
@@ -880,25 +1399,75 @@ export class DocumentListComponent implements OnInit {
       return;
     }
 
-    const { file, title, code, process_area } = this.documentForm.value;
+    const { file, title, code, process_area, childDocumentIds } = this.documentForm.value;
+    const selectedChildIds = this.normalizeChildIds(childDocumentIds);
+    const hadMatchedPreviousVersion = this.matchedPreviousVersionId !== null;
+    const uploadFormat = file ? detectDocumentSourceFormat(file) : null;
+    let importWarnings: string[] = [];
 
     this.isSubmitting = true;
+    this.uploadProgressStep.set(
+      uploadFormat === 'DOCX'
+        ? 'Convirtiendo borrador .docx a Google Docs...'
+        : 'Subiendo documento PDF...',
+    );
+
     try {
-      await this.documentService.createDocument(file!, {
-        title: title!,
-        code: code ?? '',
-        process_area: process_area ?? '',
-      });
+      const newDocumentId = await this.documentService.createDocument(
+        file!,
+        {
+          title: title!,
+          code: code ?? '',
+          process_area: process_area ?? '',
+        },
+        {
+          onProgressStep: (stepMessage) => {
+            this.uploadProgressStep.set(stepMessage);
+            this.cdr.markForCheck();
+          },
+          onImportWarnings: (warnings) => {
+            importWarnings = warnings;
+          },
+        },
+      );
+
+      if (newDocumentId !== null && (selectedChildIds.length > 0 || hadMatchedPreviousVersion)) {
+        await this.documentService.syncDocumentRelations(newDocumentId, selectedChildIds);
+      }
 
       this.messageService.add({
         severity: 'success',
         summary: 'Documento guardado',
-        detail: 'El documento se subió correctamente.',
+        detail:
+          uploadFormat === 'DOCX'
+            ? 'Borrador .docx importado a Google Docs correctamente.'
+            : 'El documento se subió correctamente.',
         life: 4000,
       });
 
+      if (importWarnings.length > 0) {
+        this.messageService.add({
+          severity: 'warn',
+          summary: 'Advertencia de permisos en Google Docs',
+          detail: importWarnings.join(' '),
+          life: 7000,
+        });
+      }
+
       this.isDialogVisible = false;
-      this.documentForm.reset({ title: '', code: '', process_area: '', file: null });
+      this.matchedPreviousVersionId = null;
+      this.hasManuallyEditedUploadRelations = false;
+      this.uploadPreselectedChildIds.set([]);
+      this.selectedUploadFormat.set(null);
+      this.fileValidationError.set(null);
+      this.uploadProgressStep.set('');
+      this.documentForm.reset({
+        title: '',
+        code: '',
+        process_area: '',
+        childDocumentIds: [],
+        file: null,
+      });
       this.fileUpload?.clear();
       await this.documentService.loadDocuments();
     } catch (error) {
@@ -911,6 +1480,8 @@ export class DocumentListComponent implements OnInit {
       });
     } finally {
       this.isSubmitting = false;
+      this.uploadProgressStep.set('');
+      this.cdr.markForCheck();
     }
   }
 
@@ -926,12 +1497,20 @@ export class DocumentListComponent implements OnInit {
       return;
     }
     this.editingDocument = doc;
+    this.editingDocumentSignal.set(doc);
     this.editingDocumentProcess.set(doc.process_area ?? null);
-    this.editDocumentForm.reset();
+    const linkedChildIds = this.normalizeChildIds((doc.child_documents ?? []).map((c) => c.id));
+    this.editDocumentForm.reset({
+      title: '',
+      code: '',
+      process_area: '',
+      childDocumentIds: [],
+    });
     this.editDocumentForm.patchValue({
       title: doc.title,
       code: doc.code ?? '',
       process_area: doc.process_area ?? '',
+      childDocumentIds: linkedChildIds,
     });
     this.isEditModalVisible = true;
   }
@@ -942,12 +1521,18 @@ export class DocumentListComponent implements OnInit {
   closeEditDocumentModal(): void {
     this.isEditModalVisible = false;
     this.editingDocument = null;
+    this.editingDocumentSignal.set(null);
     this.editingDocumentProcess.set(null);
-    this.editDocumentForm.reset();
+    this.editDocumentForm.reset({
+      title: '',
+      code: '',
+      process_area: '',
+      childDocumentIds: [],
+    });
   }
 
   /**
-   * Submits the updated document metadata to Supabase via `DocumentService.updateDocument()`.
+   * Submits updated document metadata and synchronizes associated child document relations.
    */
   async saveEditDocument(): Promise<void> {
     if (this.editDocumentForm.invalid || this.isSubmittingEdit) {
@@ -959,7 +1544,9 @@ export class DocumentListComponent implements OnInit {
       return;
     }
 
-    const { title, code, process_area } = this.editDocumentForm.value;
+    const { title, code, process_area, childDocumentIds } = this.editDocumentForm.value;
+    const editingDocId = this.toPositiveInt(this.editingDocument.id);
+    const selectedChildIds = this.normalizeChildIds(childDocumentIds);
     this.isSubmittingEdit = true;
 
     try {
@@ -968,6 +1555,10 @@ export class DocumentListComponent implements OnInit {
         code: code ?? '',
         process_area: process_area ?? '',
       });
+
+      if (editingDocId !== null) {
+        await this.documentService.syncDocumentRelations(editingDocId, selectedChildIds);
+      }
 
       this.messageService.add({
         severity: 'success',
@@ -978,7 +1569,14 @@ export class DocumentListComponent implements OnInit {
 
       this.isEditModalVisible = false;
       this.editingDocument = null;
-      this.editDocumentForm.reset();
+      this.editingDocumentSignal.set(null);
+      this.editingDocumentProcess.set(null);
+      this.editDocumentForm.reset({
+        title: '',
+        code: '',
+        process_area: '',
+        childDocumentIds: [],
+      });
       await this.documentService.loadDocuments();
     } catch (error) {
       const message = error instanceof Error ? error.message : 'Error al actualizar el documento.';
@@ -1012,26 +1610,57 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Closes the change status dialog modal and resets transient state.
+   * Returns `true` when the active status dialog targets approving a `REVIEWED` Google Docs draft.
    */
-  closeStatusModal(): void {
+  get isGoogleDocApprovalSelected(): boolean {
+    const doc = this.documentToChange;
+    return (
+      doc !== null &&
+      doc.status === 'REVIEWED' &&
+      this.selectedNewStatus === 'APPROVED' &&
+      doc.source_format === 'DOCX' &&
+      Boolean(doc.google_doc_id?.trim())
+    );
+  }
+
+  /**
+   * Closes the change status dialog modal and resets transient state unless an
+   * approval/status update is currently in progress.
+   */
+  closeStatusModal(force = false): void {
+    if (!force && (this.isUpdatingStatus || this.isApprovingGoogleDoc())) {
+      return;
+    }
     this.isStatusModalVisible = false;
     this.documentToChange = null;
     this.selectedNewStatus = null;
     this.availableStates = [];
+    this.isApprovingGoogleDoc.set(false);
+    this.approvalProgressMessage.set('');
   }
 
   /**
    * Saves the newly selected status via DocumentService.
    * Discontinuation ('DISCONTINUED') requires explicit irreversible confirmation first.
+   * Approving a Google Docs (`DOCX`) draft invokes the `approve-google-doc` Edge Function.
    */
   async saveStatus(): Promise<void> {
-    if (!this.documentToChange || !this.selectedNewStatus || this.isUpdatingStatus) {
+    if (
+      !this.documentToChange ||
+      !this.selectedNewStatus ||
+      this.isUpdatingStatus ||
+      this.isApprovingGoogleDoc()
+    ) {
       return;
     }
 
     const targetDocumentId = this.documentToChange.id;
     const targetStatus = this.selectedNewStatus;
+
+    if (this.isGoogleDocApprovalSelected) {
+      await this.executeGoogleDocApproval(targetDocumentId);
+      return;
+    }
 
     if (targetStatus === 'DISCONTINUED') {
       if (!this.canDiscontinue(this.documentToChange)) {
@@ -1092,7 +1721,7 @@ export class DocumentListComponent implements OnInit {
             },
       );
 
-      this.closeStatusModal();
+      this.closeStatusModal(true);
       await this.documentService.loadDocuments();
 
       if (targetStatus === 'APPROVED') {
@@ -1138,6 +1767,61 @@ export class DocumentListComponent implements OnInit {
     }
   }
 
+  /**
+   * Executes Google Docs approval via `approve-google-doc`, displaying live progress,
+   * refreshing repository state on completion, and keeping the dialog open on error.
+   */
+  private async executeGoogleDocApproval(targetDocumentId: number | string): Promise<void> {
+    this.isUpdatingStatus = true;
+    this.isApprovingGoogleDoc.set(true);
+    this.approvalProgressMessage.set(
+      'Generando PDF oficial, bloqueando Google Doc y respaldando en Drive...',
+    );
+    this.cdr.markForCheck();
+
+    try {
+      const result = await this.documentService.approveGoogleDoc(targetDocumentId);
+
+      this.messageService.add({
+        severity: 'success',
+        summary: 'Documento aprobado',
+        detail:
+          'Documento aprobado, convertido a PDF oficial y respaldado en Drive correctamente.',
+        life: 5000,
+      });
+
+      if (result.warnings.length > 0) {
+        this.messageService.add({
+          severity: 'warn',
+          summary: 'Advertencia al bloquear Google Docs',
+          detail: result.warnings.join(' '),
+          life: 7000,
+        });
+      }
+
+      this.closeStatusModal(true);
+      await this.documentService.loadDocuments();
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : 'No se pudo aprobar el borrador de Google Docs. El documento permanece en estado Revisado.';
+      this.messageService.add({
+        severity: 'error',
+        summary: 'Error al aprobar',
+        detail: this.formatErrorMessage(message),
+        life: 7000,
+      });
+
+      void this.documentService.loadDocuments().catch(() => undefined);
+    } finally {
+      this.isUpdatingStatus = false;
+      this.isApprovingGoogleDoc.set(false);
+      this.approvalProgressMessage.set('');
+      this.cdr.markForCheck();
+    }
+  }
+
   // Role-based action helpers
 
   private resolveRoles(role?: string | readonly string[]): string[] {
@@ -1159,6 +1843,19 @@ export class DocumentListComponent implements OnInit {
   ): boolean {
     const roles = this.resolveRoles(role);
     return allowedRoles.some((allowed) => roles.includes(allowed));
+  }
+
+  /**
+   * Returns `true` when roles are loaded and the user holds `READER` without any
+   * elevated management/workflow role (`ADMIN`, `EDITOR`, `REVIEWER`, `APPROVER`).
+   */
+  isReaderOnly(role?: string | readonly string[]): boolean {
+    const roles = this.resolveRoles(role);
+    return (
+      roles.length > 0 &&
+      roles.includes('READER') &&
+      !this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], roles)
+    );
   }
 
   /**
@@ -1286,6 +1983,86 @@ export class DocumentListComponent implements OnInit {
    */
   canDiscontinue(doc: Document, role?: string | readonly string[]): boolean {
     return doc.status === 'APPROVED' && this.hasAnyActiveRole(['ADMIN', 'APPROVER'], role);
+  }
+
+  /**
+   * Determines whether the active user can open and edit an editable Google Docs draft.
+   * Requires `source_format === 'DOCX'`, a non-empty `google_doc_url`, status `'DRAFT'` or
+   * `'REVIEWED'`, and at least one management/workflow role (strictly excluding `READER`-only users).
+   */
+  canEditGoogleDoc(doc: Document, role?: string | readonly string[]): boolean {
+    if (doc.source_format !== 'DOCX') {
+      return false;
+    }
+    if (!doc.google_doc_url?.trim()) {
+      return false;
+    }
+    if (doc.status !== 'DRAFT' && doc.status !== 'REVIEWED') {
+      return false;
+    }
+    if (this.isReaderOnly(role)) {
+      return false;
+    }
+    return this.hasAnyActiveRole(['ADMIN', 'EDITOR', 'REVIEWER', 'APPROVER'], role);
+  }
+
+  /**
+   * Opens an editable `.docx` Google Docs draft in a new secure tab (`noopener,noreferrer`)
+   * after re-validating role, workflow state, and Google Docs URL origin.
+   *
+   * @param doc - The controlled document row selected in the repository table.
+   */
+  openGoogleDoc(doc: Document): void {
+    if (!this.canEditGoogleDoc(doc)) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Acceso no disponible',
+        detail: 'No tienes permisos para editar este borrador en Google Docs.',
+        life: 5000,
+      });
+      return;
+    }
+
+    const url = doc.google_doc_url?.trim() ?? '';
+    if (!url.startsWith('https://docs.google.com/')) {
+      this.messageService.add({
+        severity: 'warn',
+        summary: 'Enlace no disponible',
+        detail: 'El enlace de Google Docs no es válido o no está disponible.',
+        life: 5000,
+      });
+      return;
+    }
+
+    try {
+      window.open(url, '_blank', 'noopener,noreferrer');
+    } catch {
+      this.messageService.add({
+        severity: 'error',
+        summary: 'Error al abrir Google Docs',
+        detail: 'No se pudo abrir el borrador en Google Docs. Verificá las ventanas emergentes.',
+        life: 5000,
+      });
+    }
+  }
+
+  /**
+   * Returns the contextual tooltip for the repository PDF download action button.
+   */
+  getDownloadTooltip(doc: Document): string {
+    return doc.source_format === 'DOCX' && !doc.file_url
+      ? 'Descarga PDF disponible al aprobar el documento'
+      : 'Descargar documento';
+  }
+
+  /**
+   * Returns the visual format badge (`'DOCS'` or `'PDF'`) for a repository row.
+   * Active `.docx` drafts without a frozen official PDF render `'DOCS'`; once approved
+   * with a populated `file_url` (or for native PDF documents), `'PDF'` is rendered
+   * while preserving `source_format = 'DOCX'` in the database for ISO 9001 provenance.
+   */
+  getDisplayFormat(doc: Document): 'DOCS' | 'PDF' {
+    return doc.source_format === 'DOCX' && !doc.file_url?.trim() ? 'DOCS' : 'PDF';
   }
 
   // Google Drive backup status & retry helpers
@@ -1575,7 +2352,7 @@ export class DocumentListComponent implements OnInit {
           await this.documentService.loadDocuments();
         } catch (error) {
           const message =
-            error instanceof Error ? error.message : 'Error al eliminar el documento.';
+            error instanceof Error ? error.message : 'No se pudo eliminar el documento. Intenta nuevamente.';
           this.messageService.add({
             severity: 'error',
             summary: 'Error',
@@ -1588,6 +2365,140 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
+   * Pre-populates upload child relations from the latest prior version when `code` matches an existing document.
+   */
+  private syncUploadInheritedRelationsForCode(rawCode: string | null): void {
+    const cleanCode = (rawCode ?? '').trim();
+    if (!cleanCode) {
+      this.matchedPreviousVersionId = null;
+      if (!this.hasManuallyEditedUploadRelations) {
+        this.uploadPreselectedChildIds.set([]);
+        this.documentForm.controls.childDocumentIds.setValue([], { emitEvent: false });
+      }
+      return;
+    }
+
+    const matchingDocs = this.documentService
+      .documents()
+      .filter((doc) => (doc.code ?? '').trim() === cleanCode);
+
+    if (matchingDocs.length === 0) {
+      this.matchedPreviousVersionId = null;
+      if (!this.hasManuallyEditedUploadRelations) {
+        this.uploadPreselectedChildIds.set([]);
+        this.documentForm.controls.childDocumentIds.setValue([], { emitEvent: false });
+      }
+      return;
+    }
+
+    const [latestDoc] = [...matchingDocs].sort((a, b) => {
+      const versionDiff = Number(b.version) - Number(a.version);
+      if (versionDiff !== 0) {
+        return versionDiff;
+      }
+      return (this.toPositiveInt(b.id) ?? 0) - (this.toPositiveInt(a.id) ?? 0);
+    });
+
+    this.matchedPreviousVersionId = this.toPositiveInt(latestDoc.id);
+    if (!this.hasManuallyEditedUploadRelations) {
+      const inheritedIds = this.normalizeChildIds(
+        (latestDoc.child_documents ?? []).map((child) => child.id),
+      );
+      this.uploadPreselectedChildIds.set(inheritedIds);
+      this.documentForm.controls.childDocumentIds.setValue(inheritedIds, { emitEvent: false });
+    }
+  }
+
+  /**
+   * Filters and sorts selectable child document options, excluding obsolete/discontinued rows
+   * (unless already linked), the document itself, and any candidates that would create a cycle.
+   */
+  private buildChildDocumentOptions(
+    currentDocumentId: number | null,
+    preservedIds: number[],
+  ): RelatedDocumentOption[] {
+    const allDocuments = this.documentService.documents();
+    const preservedSet = new Set(preservedIds);
+
+    return allDocuments
+      .reduce<RelatedDocumentOption[]>((acc, doc) => {
+        const candidateId = this.toPositiveInt(doc.id);
+        if (candidateId === null) {
+          return acc;
+        }
+        if (currentDocumentId !== null && candidateId === currentDocumentId) {
+          return acc;
+        }
+        if (
+          (doc.status === 'OBSOLETE' || doc.status === 'DISCONTINUED') &&
+          !preservedSet.has(candidateId)
+        ) {
+          return acc;
+        }
+        if (
+          currentDocumentId !== null &&
+          this.documentService.wouldCreateCycle(currentDocumentId, candidateId, allDocuments)
+        ) {
+          return acc;
+        }
+
+        const code = (doc.code ?? '').trim();
+        const numericVersion = Number(doc.version);
+        acc.push({
+          id: candidateId,
+          code,
+          title: doc.title,
+          version: Number.isFinite(numericVersion) ? numericVersion : 0,
+          status: doc.status,
+          versionLabel: this.formatVersion(doc.version),
+          statusLabel: this.getStatusLabel(doc.status),
+          chipLabel: code || doc.title,
+        });
+        return acc;
+      }, [])
+      .sort((a, b) => {
+        const codeDiff = a.code.localeCompare(b.code, 'es', {
+          numeric: true,
+          sensitivity: 'base',
+        });
+        if (codeDiff !== 0) {
+          return codeDiff;
+        }
+        if (b.version !== a.version) {
+          return b.version - a.version;
+        }
+        return a.id - b.id;
+      });
+  }
+
+  /**
+   * Converts an unknown ID value into a positive integer, or returns `null`.
+   */
+  private toPositiveInt(value: unknown): number | null {
+    const parsed = typeof value === 'number' ? value : Number(value);
+    return Number.isInteger(parsed) && parsed > 0 ? parsed : null;
+  }
+
+  /**
+   * Deduplicates and filters a form array of IDs to valid positive integers.
+   */
+  private normalizeChildIds(ids: unknown): number[] {
+    if (!Array.isArray(ids)) {
+      return [];
+    }
+    const seen = new Set<number>();
+    const result: number[] = [];
+    for (const rawId of ids) {
+      const id = this.toPositiveInt(rawId);
+      if (id !== null && !seen.has(id)) {
+        seen.add(id);
+        result.push(id);
+      }
+    }
+    return result;
+  }
+
+  /**
    * Formats error messages ensuring any technical English string is shown in Spanish.
    */
   private formatErrorMessage(message: string): string {
@@ -1597,6 +2508,23 @@ export class DocumentListComponent implements OnInit {
       lower.includes('violates row-level security policy')
     ) {
       return 'No tienes permisos suficientes para realizar esta acción (política de seguridad).';
+    }
+    if (lower.includes('permission denied')) {
+      return 'No tienes permisos para eliminar este documento.';
+    }
+    if (
+      lower.includes('only draft or reviewed') ||
+      lower.includes('control violation') ||
+      lower.includes('cannot be deleted')
+    ) {
+      return 'Solo se pueden eliminar documentos en estado Borrador o Revisado.';
+    }
+    if (
+      lower.includes('audit_logs') ||
+      lower.includes('immutable') ||
+      lower.includes('audit violation')
+    ) {
+      return 'No se puede eliminar este documento porque tiene registros de auditoría o referencias protegidas.';
     }
     if (lower.includes('failed to fetch') || lower.includes('network')) {
       return 'Error de conexión con el servidor. Verifica tu conexión a internet.';
