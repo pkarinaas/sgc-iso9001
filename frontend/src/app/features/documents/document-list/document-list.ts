@@ -1876,6 +1876,16 @@ export class DocumentListComponent implements OnInit {
       : 'Descargar documento';
   }
 
+  /**
+   * Returns the visual format badge (`'DOCS'` or `'PDF'`) for a repository row.
+   * Active `.docx` drafts without a frozen official PDF render `'DOCS'`; once approved
+   * with a populated `file_url` (or for native PDF documents), `'PDF'` is rendered
+   * while preserving `source_format = 'DOCX'` in the database for ISO 9001 provenance.
+   */
+  getDisplayFormat(doc: Document): 'DOCS' | 'PDF' {
+    return doc.source_format === 'DOCX' && !doc.file_url?.trim() ? 'DOCS' : 'PDF';
+  }
+
   // Google Drive backup status & retry helpers
 
   /**

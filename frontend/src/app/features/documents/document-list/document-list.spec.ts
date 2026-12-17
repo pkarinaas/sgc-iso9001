@@ -2983,23 +2983,44 @@ describe('DocumentListComponent', () => {
         ).toBeNull();
       });
 
-      it('template renders DOCS micro-badge with pi-file-edit for DOCX documents and PDF micro-badge with pi-file-pdf for PDF documents', () => {
-        mockDocumentService.documents.set([docxDraftDoc, pdfDraftDoc]);
+      it('template renders DOCS micro-badge only for active DOCX drafts without file_url and PDF micro-badge for approved DOCX and PDF documents', () => {
+        mockDocumentService.documents.set([
+          docxDraftDoc,
+          docxReviewedDoc,
+          docxApprovedDoc,
+          pdfDraftDoc,
+        ]);
         component.currentUserRole = 'ADMIN';
         fixture.detectChanges();
 
-        const docxBadge = fixture.nativeElement.querySelector(
+        expect(component.getDisplayFormat(docxDraftDoc)).toBe('DOCS');
+        expect(component.getDisplayFormat(docxReviewedDoc)).toBe('DOCS');
+        expect(component.getDisplayFormat(docxApprovedDoc)).toBe('PDF');
+        expect(component.getDisplayFormat(pdfDraftDoc)).toBe('PDF');
+
+        const docxDraftBadge = fixture.nativeElement.querySelector(
           '#badge-format-' + docxDraftDoc.id,
+        ) as HTMLElement | null;
+        const docxReviewedBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + docxReviewedDoc.id,
+        ) as HTMLElement | null;
+        const docxApprovedBadge = fixture.nativeElement.querySelector(
+          '#badge-format-' + docxApprovedDoc.id,
         ) as HTMLElement | null;
         const pdfBadge = fixture.nativeElement.querySelector(
           '#badge-format-' + pdfDraftDoc.id,
         ) as HTMLElement | null;
 
-        expect(docxBadge).not.toBeNull();
-        expect(docxBadge?.textContent?.trim()).toBe('DOCS');
-        expect(docxBadge?.querySelector('.pi-file-edit')).not.toBeNull();
+        expect(docxDraftBadge?.textContent?.trim()).toBe('DOCS');
+        expect(docxDraftBadge?.querySelector('.pi-file-edit')).not.toBeNull();
 
-        expect(pdfBadge).not.toBeNull();
+        expect(docxReviewedBadge?.textContent?.trim()).toBe('DOCS');
+        expect(docxReviewedBadge?.querySelector('.pi-file-edit')).not.toBeNull();
+
+        expect(docxApprovedBadge?.textContent?.trim()).toBe('PDF');
+        expect(docxApprovedBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
+        expect(docxApprovedBadge?.querySelector('.pi-file-edit')).toBeNull();
+
         expect(pdfBadge?.textContent?.trim()).toBe('PDF');
         expect(pdfBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
       });
