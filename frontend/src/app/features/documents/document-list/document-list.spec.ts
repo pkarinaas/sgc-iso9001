@@ -3025,5 +3025,267 @@ describe('DocumentListComponent', () => {
         expect(pdfBadge?.querySelector('.pi-file-pdf')).not.toBeNull();
       });
     });
+
+    describe('Tree Table Child Deduplication, Promotion & Subtable Action Parity', () => {
+      const parentDoc: Document = {
+        id: '100',
+        code: 'PE-02',
+        title: 'Procedimiento de Química',
+        version: 1,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/pe02.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [],
+        child_documents: [
+          {
+            id: 101,
+            code: 'INS-QUI-01',
+            title: 'Instructivo Aprobado PDF',
+            version: 0,
+            status: 'APPROVED',
+            file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+          {
+            id: 102,
+            code: 'INS-QUI-02',
+            title: 'Instructivo Borrador DOCX',
+            version: 0,
+            status: 'DRAFT',
+            file_url: null,
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+          {
+            id: 103,
+            code: 'INS-QUI-03',
+            title: 'Instructivo Borrador PDF',
+            version: 0,
+            status: 'DRAFT',
+            file_url: 'https://storage.supabase.com/sgc-files/ins03.pdf',
+            process_area: 'quimica_clinica',
+            relation_type: 'CHILD_DOCUMENT',
+          },
+        ],
+      };
+
+      const approvedChildPdf: Document = {
+        id: '101',
+        code: 'INS-QUI-01',
+        title: 'Instructivo Aprobado PDF',
+        version: 0,
+        status: 'APPROVED',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins01.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      const draftChildDocx: Document = {
+        id: '102',
+        code: 'INS-QUI-02',
+        title: 'Instructivo Borrador DOCX',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: null,
+        source_format: 'DOCX',
+        google_doc_id: 'gdoc-102',
+        google_doc_url: 'https://docs.google.com/document/d/gdoc-102/edit',
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      const draftChildPdf: Document = {
+        id: '103',
+        code: 'INS-QUI-03',
+        title: 'Instructivo Borrador PDF',
+        version: 0,
+        status: 'DRAFT',
+        process_area: 'quimica_clinica',
+        file_url: 'https://storage.supabase.com/sgc-files/ins03.pdf',
+        source_format: 'PDF',
+        google_doc_id: null,
+        google_doc_url: null,
+        creator_id: 'u-1',
+        created_at: '2026-12-01T10:00:00Z',
+        updated_at: '2026-12-05T10:00:00Z',
+        parent_document_ids: [100],
+      };
+
+      it('excludes child rows from rootFilteredDocuments when their parent is visible, while keeping flat exports complete', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        fixture.detectChanges();
+
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['100']);
+        expect(component.filteredDocuments().map((d) => d.id)).toEqual([
+          '100',
+          '101',
+          '102',
+          '103',
+        ]);
+        expect(component.getDocumentsToExport().map((d) => d.id)).toEqual([
+          '100',
+          '101',
+          '102',
+          '103',
+        ]);
+
+        const jsonToSheetSpy = vi.spyOn(XLSX.utils, 'json_to_sheet');
+        component.exportExcel();
+        const exportedRows = jsonToSheetSpy.mock.calls[0][0] as Record<string, string>[];
+        expect(exportedRows).toHaveLength(4);
+      });
+
+      it('promotes child documents to rootFilteredDocuments when status or search filters exclude all parents', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+
+        // Status filter excludes APPROVED parent -> DRAFT children promote to root
+        component.selectedStatus = 'DRAFT';
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['102', '103']);
+
+        // Clearing status restores parent-only root, then text search promotes matching child
+        component.selectedStatus = null;
+        component.globalFilterValue.set('INS-QUI-03');
+        fixture.detectChanges();
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['103']);
+      });
+
+      it('promotes APPROVED children to root when READER-only visibility excludes their non-approved parent', () => {
+        const draftParent: Document = {
+          ...parentDoc,
+          id: '200',
+          code: 'PE-DRAFT',
+          status: 'DRAFT',
+        };
+        const approvedOrphanChild: Document = {
+          ...approvedChildPdf,
+          id: '201',
+          code: 'INS-APR-201',
+          parent_document_ids: [200],
+        };
+
+        mockDocumentService.documents.set([draftParent, approvedOrphanChild]);
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(component.rootFilteredDocuments().map((d) => d.id)).toEqual(['201']);
+      });
+
+      it('renders DOCS/PDF badges and full 6-slot actions on expanded child rows for ADMIN and restricts READER to read-only eye', () => {
+        mockDocumentService.documents.set([parentDoc, approvedChildPdf, draftChildDocx, draftChildPdf]);
+        component.currentUserRole = 'ADMIN';
+        component.expandedRows = { '100': true };
+        fixture.detectChanges();
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('#badge-child-format-101')?.textContent?.trim()).toBe('PDF');
+        expect(host.querySelector('#badge-child-format-102')?.textContent?.trim()).toBe('DOCS');
+
+        // Child 102 is DRAFT DOCX -> contextual Google Docs button + edit/status/history/delete
+        const gdocBtn = host.querySelector('#btn-child-gdoc-102') as HTMLButtonElement | null;
+        expect(gdocBtn).not.toBeNull();
+        expect(host.querySelector('#btn-child-pdf-102')).toBeNull();
+
+        const openGoogleDocSpy = vi.spyOn(component, 'openGoogleDoc').mockImplementation(() => undefined);
+        const editSpy = vi.spyOn(component, 'openEditDocumentModal').mockImplementation(() => undefined);
+        const statusSpy = vi.spyOn(component, 'openStatusModal').mockImplementation(() => undefined);
+        const historySpy = vi.spyOn(component, 'openHistoryDrawer').mockImplementation(() => undefined);
+        const deleteSpy = vi.spyOn(component, 'confirmDelete').mockImplementation(() => undefined);
+        const downloadSpy = vi.spyOn(component, 'onDownload').mockResolvedValue(undefined);
+        const pdfSpy = vi.spyOn(component, 'openPdfViewer').mockResolvedValue(undefined);
+
+        gdocBtn?.click();
+        (host.querySelector('#btn-child-edit-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-status-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-history-101') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-delete-102') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-download-101') as HTMLButtonElement).click();
+        (host.querySelector('#btn-child-pdf-101') as HTMLButtonElement).click();
+
+        expect(openGoogleDocSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(editSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(statusSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(historySpy).toHaveBeenCalledWith(approvedChildPdf);
+        expect(deleteSpy).toHaveBeenCalledWith(draftChildDocx);
+        expect(downloadSpy).toHaveBeenCalledWith(approvedChildPdf);
+        expect(pdfSpy).toHaveBeenCalledWith(approvedChildPdf);
+
+        // READER sees only APPROVED child 101 with strictly read-only PDF view + download
+        component.currentUserRoles = ['READER'];
+        fixture.detectChanges();
+
+        expect(host.querySelector('#btn-child-edit-101')).toBeNull();
+        expect(host.querySelector('#btn-child-status-101')).toBeNull();
+        expect(host.querySelector('#btn-child-history-101')).toBeNull();
+        expect(host.querySelector('#btn-child-delete-101')).toBeNull();
+        expect(host.querySelector('#btn-child-gdoc-102')).toBeNull();
+        expect(host.querySelector('#btn-child-pdf-101')).not.toBeNull();
+      });
+
+      it('builds dynamic paginatorReportTemplate distinguishing root rows from total visible documents when children are nested', () => {
+        const extraRoots: Document[] = [104, 105, 106, 107].map((num) => ({
+          ...parentDoc,
+          id: String(num),
+          code: `PO-${num}`,
+          title: `Procedimiento Raíz ${num}`,
+          child_documents: [],
+          parent_document_ids: [],
+        }));
+
+        mockDocumentService.documents.set([
+          parentDoc,
+          approvedChildPdf,
+          draftChildDocx,
+          draftChildPdf,
+          ...extraRoots,
+        ]);
+        component.currentUserRole = 'ADMIN';
+        component.selectedStatus = null;
+        fixture.detectChanges();
+
+        expect(component.filteredDocuments()).toHaveLength(8);
+        expect(component.rootFilteredDocuments()).toHaveLength(5);
+        expect(component.paginatorReportTemplate()).toBe(
+          'Mostrando {first} a {last} de {totalRecords} principales (8 documentos en total)',
+        );
+
+        const host = fixture.nativeElement as HTMLElement;
+        expect(host.querySelector('.p-paginator-current')?.textContent?.trim()).toBe(
+          'Mostrando 1 a 5 de 5 principales (8 documentos en total)',
+        );
+
+        // Filtering by DRAFT promotes the 2 DRAFT children to root so total === root
+        component.selectedStatus = 'DRAFT';
+        fixture.detectChanges();
+
+        expect(component.filteredDocuments()).toHaveLength(2);
+        expect(component.rootFilteredDocuments()).toHaveLength(2);
+        expect(component.paginatorReportTemplate()).toBe(
+          'Mostrando {first} a {last} de {totalRecords} documentos',
+        );
+        expect(host.querySelector('.p-paginator-current')?.textContent?.trim()).toBe(
+          'Mostrando 1 a 2 de 2 documentos',
+        );
+      });
+    });
   });
 });

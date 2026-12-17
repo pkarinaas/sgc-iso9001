@@ -511,10 +511,128 @@ export class DocumentListComponent implements OnInit {
     { label: 'Dado de baja', value: 'DISCONTINUED' },
   ];
 
+  private readonly _startDate = signal<Date | null>(null);
+  private readonly _endDate = signal<Date | null>(null);
+
   /** Date range filter values. */
-  startDate: Date | null = null;
-  endDate: Date | null = null;
+  get startDate(): Date | null {
+    return this._startDate();
+  }
+  set startDate(value: Date | null) {
+    this._startDate.set(value);
+  }
+
+  get endDate(): Date | null {
+    return this._endDate();
+  }
+  set endDate(value: Date | null) {
+    this._endDate.set(value);
+  }
+
   readonly datePickerInputStyle = { height: '42px' };
+
+  /**
+   * Full flat filtered document list (search, process, status, date range, and READER isolation).
+   * Preserved as the flat source for Master List PDF and Excel exports.
+   */
+  readonly filteredDocuments = computed<Document[]>(() => {
+    const base = this._displayedDocuments();
+    const readerOnly = this.isReaderOnly();
+    const activeStatus = readerOnly ? null : this._selectedStatus();
+    const searchQuery = this.globalFilterValue().trim().toLowerCase();
+    const start = this._startDate();
+    const end = this._endDate();
+
+    return base.filter((doc) => {
+      if (activeStatus !== null && doc.status !== activeStatus) {
+        return false;
+      }
+
+      if (searchQuery) {
+        const matchesCode = (doc.code ?? '').toLowerCase().includes(searchQuery);
+        const matchesTitle = (doc.title ?? '').toLowerCase().includes(searchQuery);
+        if (!matchesCode && !matchesTitle) {
+          return false;
+        }
+      }
+
+      if (start || end) {
+        if (!doc.updated_at) {
+          return false;
+        }
+        const rowDate = new Date(doc.updated_at);
+        if (Number.isNaN(rowDate.getTime())) {
+          return false;
+        }
+        rowDate.setHours(0, 0, 0, 0);
+
+        if (start) {
+          const minDate = new Date(start);
+          minDate.setHours(0, 0, 0, 0);
+          if (rowDate < minDate) {
+            return false;
+          }
+        }
+
+        if (end) {
+          const maxDate = new Date(end);
+          maxDate.setHours(23, 59, 59, 999);
+          if (rowDate > maxDate) {
+            return false;
+          }
+        }
+      }
+
+      return true;
+    });
+  });
+
+  /**
+   * Root-level rows bound to the repository `<p-table>`.
+   * Excludes child documents whenever at least one of their parent documents is also visible in
+   * `filteredDocuments()`, preventing duplicate top-level rows while automatically promoting
+   * children to root level whenever active filters (or READER visibility) exclude their parents.
+   */
+  readonly rootFilteredDocuments = computed<Document[]>(() => {
+    const filtered = this.filteredDocuments();
+    const visibleIds = new Set(filtered.map((doc) => String(doc.id)));
+
+    return filtered.filter((doc) => {
+      const parentIds = doc.parent_document_ids;
+      if (!Array.isArray(parentIds) || parentIds.length === 0) {
+        return true;
+      }
+      const docId = String(doc.id);
+      const hasVisibleParent = parentIds.some((parentId) => {
+        const parentIdStr = String(parentId);
+        return parentIdStr !== docId && visibleIds.has(parentIdStr);
+      });
+      return !hasVisibleParent;
+    });
+  });
+
+  /**
+   * Dynamic PrimeNG paginator report template distinguishing root rows from total
+   * visible documents when child documents are nested under visible parents.
+   */
+  readonly paginatorReportTemplate = computed<string>(() => {
+    const totalCount = this.filteredDocuments().length;
+    const rootCount = this.rootFilteredDocuments().length;
+
+    if (totalCount > rootCount) {
+      return `Mostrando {first} a {last} de {totalRecords} principales (${totalCount} documentos en total)`;
+    }
+
+    return 'Mostrando {first} a {last} de {totalRecords} documentos';
+  });
+
+  /** Bound predicate helpers forwarded to `RelatedDocumentsSubtableComponent`. */
+  readonly childCanEdit = (doc: Document): boolean => this.canEdit(doc);
+  readonly childCanEditGoogleDoc = (doc: Document): boolean => this.canEditGoogleDoc(doc);
+  readonly childCanChangeStatus = (doc: Document): boolean => this.canChangeStatus(doc);
+  readonly childCanDelete = (doc: Document): boolean => this.canDelete(doc);
+  readonly childGetDisplayFormat = (doc: Document): 'DOCS' | 'PDF' => this.getDisplayFormat(doc);
+  readonly childGetDownloadTooltip = (doc: Document): string => this.getDownloadTooltip(doc);
 
   /** Menu items for the export dropdown popup menu. */
   exportMenuItems: MenuItem[] = [];
@@ -680,12 +798,13 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Retrieves the current document set displayed in the table (filtered or full list).
+   * Retrieves the current flat filtered document set for Master List PDF and Excel exports.
+   * Preserves both root and associated child documents so tree/flat exports stay complete.
    *
    * @returns Array of documents to export.
    */
   getDocumentsToExport(): Document[] {
-    return this.documentsTable?.filteredValue ?? this.displayedDocuments;
+    return this.filteredDocuments();
   }
 
   /**
@@ -958,12 +1077,9 @@ export class DocumentListComponent implements OnInit {
   }
 
   /**
-   * Opens the secure PDF viewer for an expanded child document by resolving
-   * its full `Document` entry from `documentService.documents()`.
-   *
-   * @param child - Summary entry from the expanded subtable.
+   * Resolves a full `Document` entry for an expanded child row, notifying cleanly if unavailable.
    */
-  async openRelatedDocumentPdf(child: RelatedDocumentSummary): Promise<void> {
+  private resolveChildDocument(child: RelatedDocumentSummary): Document | null {
     const fullDoc = this.documentService
       .documents()
       .find((doc) => String(doc.id) === String(child.id));
@@ -976,6 +1092,21 @@ export class DocumentListComponent implements OnInit {
           'No se encontró el documento asociado en el repositorio actual o no tienes permisos para abrirlo.',
         life: 5000,
       });
+      return null;
+    }
+
+    return fullDoc;
+  }
+
+  /**
+   * Opens the secure PDF viewer for an expanded child document by resolving
+   * its full `Document` entry from `documentService.documents()`.
+   *
+   * @param child - Summary entry from the expanded subtable.
+   */
+  async openRelatedDocumentPdf(child: RelatedDocumentSummary): Promise<void> {
+    const fullDoc = this.resolveChildDocument(child);
+    if (!fullDoc) {
       return;
     }
 
@@ -990,6 +1121,54 @@ export class DocumentListComponent implements OnInit {
     }
 
     await this.openPdfViewer(fullDoc);
+  }
+
+  /** Opens the edit metadata modal for an expanded child document. */
+  onChildEdit(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canEdit(fullDoc)) {
+      this.openEditDocumentModal(fullDoc);
+    }
+  }
+
+  /** Downloads a watermarked PDF copy for an expanded child document. */
+  async onChildDownload(child: RelatedDocumentSummary): Promise<void> {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc) {
+      await this.onDownload(fullDoc);
+    }
+  }
+
+  /** Opens the editable Google Docs draft for an expanded child document. */
+  onChildOpenGoogleDoc(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc) {
+      this.openGoogleDoc(fullDoc);
+    }
+  }
+
+  /** Opens the lifecycle status transition modal for an expanded child document. */
+  onChildChangeStatus(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canChangeStatus(fullDoc)) {
+      this.openStatusModal(fullDoc);
+    }
+  }
+
+  /** Opens the ISO 9001 traceability drawer for an expanded child document. */
+  onChildOpenHistory(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canViewAuditHistory()) {
+      this.openHistoryDrawer(fullDoc);
+    }
+  }
+
+  /** Opens delete confirmation for an expanded child document. */
+  onChildDelete(child: RelatedDocumentSummary): void {
+    const fullDoc = this.resolveChildDocument(child);
+    if (fullDoc && this.canDelete(fullDoc)) {
+      this.confirmDelete(fullDoc);
+    }
   }
 
   // PDF Viewer security event listeners

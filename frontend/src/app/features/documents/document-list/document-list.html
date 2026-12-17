@@ -67,7 +67,7 @@
       #dt
       dataKey="id"
       [expandedRowKeys]="expandedRows"
-      [value]="displayedDocuments"
+      [value]="rootFilteredDocuments()"
       [loading]="documentService.loading()"
       [paginator]="true"
       [rows]="10"
@@ -75,7 +75,7 @@
       [globalFilterFields]="['title', 'code']"
       [sortMode]="'multiple'"
       [showCurrentPageReport]="true"
-      currentPageReportTemplate="Mostrando {first} a {last} de {totalRecords} documentos"
+      [currentPageReportTemplate]="paginatorReportTemplate()"
       styleClass="p-datatable-striped p-datatable-gridlines"
     >
       <!-- Caption: global search -->
@@ -522,9 +522,25 @@
             <td colspan="8" style="padding: 0.5rem 0.75rem; background: transparent">
               <app-related-documents-subtable
                 [children]="visibleChildren"
+                [resolvedDocuments]="documentService.documents()"
+                [userRoles]="currentUserRoles"
                 [loadingPdfId]="loadingPdfId"
                 [isLoadingPdf]="isLoadingPdf"
+                [downloadingDocId]="downloadingDocId"
+                [canEditFn]="childCanEdit"
+                [canEditGoogleDocFn]="childCanEditGoogleDoc"
+                [canChangeStatusFn]="childCanChangeStatus"
+                [canViewAuditHistory]="canViewAuditHistory()"
+                [canDeleteFn]="childCanDelete"
+                [getDisplayFormatFn]="childGetDisplayFormat"
+                [getDownloadTooltipFn]="childGetDownloadTooltip"
+                (editDocument)="onChildEdit($event)"
+                (downloadDocument)="onChildDownload($event)"
                 (openPdf)="openRelatedDocumentPdf($event)"
+                (openGoogleDoc)="onChildOpenGoogleDoc($event)"
+                (changeStatus)="onChildChangeStatus($event)"
+                (openHistory)="onChildOpenHistory($event)"
+                (deleteDocument)="onChildDelete($event)"
               />
             </td>
           </tr>
