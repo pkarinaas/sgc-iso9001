@@ -2,10 +2,10 @@
  * Supabase Edge Function: approve-google-doc
  *
  * Atomically approves a controlled `DOCX` document in `'REVIEWED'` status:
- *   1. Exports the live Google Docs draft as both official PDF and snapshot `.docx`.
+ *   1. Exports the live Google Docs draft to official PDF.
  *   2. Uploads the official PDF into Supabase Storage (`sgc-files`) for internal viewing & watermarking.
- *   3. Uploads dual backup copies (`.pdf` and `.docx`) to `GOOGLE_DRIVE_FOLDER_ID`.
- *   4. Locks the original Google Docs draft to read-only (`contentRestrictions` + permission downgrade).
+ *   3. Uploads the official `.pdf` backup to `GOOGLE_DRIVE_FOLDER_ID` and locks it to read-only.
+ *   4. Locks the original Google Docs draft in Borradores to read-only (`contentRestrictions` + permission downgrade).
  *   5. Executes an authenticated atomic `UPDATE` to `status = 'APPROVED'` preserving `auth.uid()` attribution.
  *
  * Required environment variables:
@@ -25,13 +25,11 @@ import {
   canApproveDocumentForProcess,
   CORS_HEADERS,
   type DocumentApprovalRecord,
-  DOCX_MIME_TYPE,
   type DrivePermissionEntry,
   errorResponse,
   extractUserRoleNames,
   formatApprovedDriveFileName,
   hasPdfMagicBytes,
-  hasZipMagicBytes,
   isDowngradeablePermission,
   jsonResponse,
   parsePositiveDocumentId,
@@ -75,7 +73,7 @@ export interface DocumentApproveUpdatePayload {
   status: "APPROVED";
   file_url: string;
   drive_file_id: string;
-  docx_drive_file_id: string;
+  docx_drive_file_id: null;
   drive_sync_status: "SYNCED";
   drive_sync_error: null;
   drive_synced_at: string;
@@ -380,23 +378,14 @@ async function uploadFileToDriveFolder(
   };
 }
 
-async function applyGoogleDocReadOnlyLock(
+async function applyContentRestrictionReadOnly(
   fetchFn: typeof fetch,
   accessToken: string,
-  googleDocId: string,
-): Promise<{
-  readOnlyApplied: boolean;
-  permissionsDowngraded: number;
-  warnings: string[];
-}> {
-  const warnings: string[] = [];
-  let contentRestrictionApplied = false;
-  let permissionsDowngraded = 0;
-  let downgradeAttemptedCount = 0;
-
-  // 4a. Apply Drive contentRestrictions readOnly lock
+  fileId: string,
+  failureContextLabel: string,
+): Promise<{ applied: boolean; warning: string | null }> {
   try {
-    const patchUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(googleDocId)}?supportsAllDrives=true`;
+    const patchUrl = `https://www.googleapis.com/drive/v3/files/${encodeURIComponent(fileId)}?supportsAllDrives=true`;
     const patchResp = await fetchFn(patchUrl, {
       method: "PATCH",
       headers: {
@@ -409,26 +398,55 @@ async function applyGoogleDocReadOnlyLock(
     });
 
     if (patchResp.ok) {
-      contentRestrictionApplied = true;
-    } else {
-      let detail = `HTTP ${patchResp.status}`;
-      try {
-        const errBody = (await patchResp.json()) as { error?: { message?: string } };
-        if (errBody.error?.message) {
-          detail = errBody.error.message;
-        }
-      } catch {
-        // Non-JSON response
-      }
-      warnings.push(
-        `No se pudo aplicar el bloqueo por restricción de contenido en Google Drive (${detail}).`,
-      );
+      return { applied: true, warning: null };
     }
+
+    let detail = `HTTP ${patchResp.status}`;
+    try {
+      const errBody = (await patchResp.json()) as { error?: { message?: string } };
+      if (errBody.error?.message) {
+        detail = errBody.error.message;
+      }
+    } catch {
+      // Non-JSON response
+    }
+
+    return {
+      applied: false,
+      warning: `No se pudo aplicar el bloqueo por restricción de contenido ${failureContextLabel} (${detail}).`,
+    };
   } catch (err) {
     const reason = err instanceof Error ? err.message : "error de red";
-    warnings.push(
-      `No se pudo aplicar el bloqueo por restricción de contenido en Google Drive (${reason}).`,
-    );
+    return {
+      applied: false,
+      warning: `No se pudo aplicar el bloqueo por restricción de contenido ${failureContextLabel} (${reason}).`,
+    };
+  }
+}
+
+async function applyGoogleDocReadOnlyLock(
+  fetchFn: typeof fetch,
+  accessToken: string,
+  googleDocId: string,
+): Promise<{
+  readOnlyApplied: boolean;
+  permissionsDowngraded: number;
+  warnings: string[];
+}> {
+  const warnings: string[] = [];
+  let permissionsDowngraded = 0;
+  let downgradeAttemptedCount = 0;
+
+  // 4a. Apply Drive contentRestrictions readOnly lock
+  const restrictionOutcome = await applyContentRestrictionReadOnly(
+    fetchFn,
+    accessToken,
+    googleDocId,
+    "en Google Drive",
+  );
+  const contentRestrictionApplied = restrictionOutcome.applied;
+  if (restrictionOutcome.warning) {
+    warnings.push(restrictionOutcome.warning);
   }
 
   // 4b. List permissions and downgrade non-owner writer/commenter permissions to reader
@@ -710,9 +728,8 @@ export async function handleApproveGoogleDocRequest(
 
   const allSecrets = [...configuredSecrets, accessToken];
 
-  // 6. Step 1 — Dual Export (.pdf + .docx) from Google Drive API v3
+  // 6. Step 1 — Export official PDF from Google Drive API v3
   let pdfBytes: Uint8Array;
-  let docxBytes: Uint8Array;
   try {
     pdfBytes = await exportGoogleDocBytes(
       deps.fetchFn,
@@ -723,23 +740,13 @@ export async function handleApproveGoogleDocRequest(
     if (!hasPdfMagicBytes(pdfBytes)) {
       throw new Error("El archivo PDF exportado no contiene una firma %PDF- válida.");
     }
-
-    docxBytes = await exportGoogleDocBytes(
-      deps.fetchFn,
-      accessToken,
-      googleDocId,
-      DOCX_MIME_TYPE,
-    );
-    if (!hasZipMagicBytes(docxBytes)) {
-      throw new Error("El archivo .docx exportado no contiene una firma PKZIP válida.");
-    }
   } catch (err) {
     const rawReason = err instanceof Error ? err.message : "Export error";
     console.error(
       `[approve-google-doc] Google Docs export failed for document ${documentId}: ${sanitizeErrorSummary(rawReason, allSecrets)}`,
     );
     const spanishError =
-      "No se pudo exportar el documento a PDF y Word (.docx) desde Google Docs. El documento permanece en estado Revisado.";
+      "No se pudo exportar el documento a PDF desde Google Docs. El documento permanece en estado Revisado.";
     await adminClient.recordSyncError(documentId, spanishError);
     return errorResponse(spanishError, "GOOGLE_EXPORT_FAILED", 502);
   }
@@ -759,11 +766,9 @@ export async function handleApproveGoogleDocRequest(
     return errorResponse(spanishError, "STORAGE_UPLOAD_FAILED", 500);
   }
 
-  // 8. Step 3 — Dual Backup (.pdf and .docx) in Google Drive (GOOGLE_DRIVE_FOLDER_ID)
+  // 8. Step 3 — Official PDF Backup in Google Drive (GOOGLE_DRIVE_FOLDER_ID) + Read-Only Lock
   const pdfDriveName = formatApprovedDriveFileName(doc, "pdf");
-  const docxDriveName = formatApprovedDriveFileName(doc, "docx");
   let pdfBackup: { id: string; name: string };
-  let docxBackup: { id: string; name: string };
 
   try {
     pdfBackup = await uploadFileToDriveFolder(
@@ -774,35 +779,35 @@ export async function handleApproveGoogleDocRequest(
       PDF_MIME_TYPE,
       pdfBytes,
     );
-    docxBackup = await uploadFileToDriveFolder(
-      deps.fetchFn,
-      accessToken,
-      docxDriveName,
-      driveFolderId,
-      DOCX_MIME_TYPE,
-      docxBytes,
-    );
   } catch (err) {
     const rawReason = err instanceof Error ? err.message : "Drive backup error";
     console.error(
-      `[approve-google-doc] Google Drive dual backup failed for document ${documentId}: ${sanitizeErrorSummary(rawReason, allSecrets)}`,
+      `[approve-google-doc] Google Drive PDF backup failed for document ${documentId}: ${sanitizeErrorSummary(rawReason, allSecrets)}`,
     );
     await adminClient.removeStorageFile(storagePdfPath);
     const spanishError =
-      "No se pudo completar el respaldo dual (.pdf y .docx) en Google Drive. El documento permanece en estado Revisado.";
+      "No se pudo completar el respaldo del PDF oficial en Google Drive. El documento permanece en estado Revisado.";
     await adminClient.recordSyncError(documentId, spanishError);
     return errorResponse(spanishError, "GOOGLE_DRIVE_BACKUP_FAILED", 502);
   }
 
-  // 9. Step 4 — Lock Original Google Doc to Read-Only
+  const pdfLock = await applyContentRestrictionReadOnly(
+    deps.fetchFn,
+    accessToken,
+    pdfBackup.id,
+    "al PDF respaldado en Google Drive",
+  );
+
+  // 9. Step 4 — Lock Original Google Doc in Borradores to Read-Only
   const lockOutcome = await applyGoogleDocReadOnlyLock(
     deps.fetchFn,
     accessToken,
     googleDocId,
   );
-  const warnings = lockOutcome.warnings.map((w) =>
-    sanitizeErrorSummary(w, allSecrets),
-  );
+  const warnings = [
+    ...(pdfLock.warning ? [pdfLock.warning] : []),
+    ...lockOutcome.warnings,
+  ].map((w) => sanitizeErrorSummary(w, allSecrets));
 
   // 10. Step 5 — Atomic DB Approval Update using caller's JWT for auth.uid() audit attribution
   const callerClient = deps.createCallerClient(supabaseUrl, callerApiKey, jwt);
@@ -811,7 +816,7 @@ export async function handleApproveGoogleDocRequest(
     status: "APPROVED",
     file_url: fileUrl,
     drive_file_id: pdfBackup.id,
-    docx_drive_file_id: docxBackup.id,
+    docx_drive_file_id: null,
     drive_sync_status: "SYNCED",
     drive_sync_error: null,
     drive_synced_at: syncedAt,
@@ -845,9 +850,9 @@ export async function handleApproveGoogleDocRequest(
       status: "APPROVED",
       file_url: fileUrl,
       drive_file_id: pdfBackup.id,
-      docx_drive_file_id: docxBackup.id,
+      docx_drive_file_id: null,
       pdf_drive_name: pdfDriveName,
-      docx_drive_name: docxDriveName,
+      pdf_read_only_applied: pdfLock.applied,
       read_only_applied: lockOutcome.readOnlyApplied,
       permissions_downgraded: lockOutcome.permissionsDowngraded,
       warnings,

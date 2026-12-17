@@ -16,10 +16,6 @@ export const STORAGE_BUCKET = "sgc-files";
 /** Canonical MIME type for exported official PDFs. */
 export const PDF_MIME_TYPE = "application/pdf";
 
-/** Canonical OOXML MIME type for `.docx` backup exports. */
-export const DOCX_MIME_TYPE =
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-
 /** Expected PDF signature header bytes (`%PDF-`). */
 export const PDF_MAGIC_BYTES: readonly [number, number, number, number, number] = [
   0x25,
@@ -27,14 +23,6 @@ export const PDF_MAGIC_BYTES: readonly [number, number, number, number, number] 
   0x44,
   0x46,
   0x2d,
-];
-
-/** Expected PKZIP archive magic header bytes (`PK\x03\x04`) for `.docx` exports. */
-export const ZIP_MAGIC_BYTES: readonly [number, number, number, number] = [
-  0x50,
-  0x4b,
-  0x03,
-  0x04,
 ];
 
 /** Reason recorded inside Google Drive `contentRestrictions` upon ISO 9001 approval. */
@@ -135,16 +123,6 @@ export function hasPdfMagicBytes(bytes: Uint8Array): boolean {
 }
 
 /**
- * Checks whether binary bytes start with the PKZIP signature (`0x50 0x4B 0x03 0x04`).
- */
-export function hasZipMagicBytes(bytes: Uint8Array): boolean {
-  if (bytes.length < ZIP_MAGIC_BYTES.length) {
-    return false;
-  }
-  return ZIP_MAGIC_BYTES.every((expectedByte, index) => bytes[index] === expectedByte);
-}
-
-/**
  * Formats the zero-padded version segment matching `DocumentService` and `sync-document-to-drive`.
  */
 export function formatVersionSuffix(version: number | null | undefined): string {
@@ -191,7 +169,7 @@ export function formatApprovedDriveFileName(
     title?: string | null;
     version?: number | null;
   },
-  extension: "pdf" | "docx",
+  extension: "pdf" | "docx" = "pdf",
 ): string {
   const sanitize = (value: string): string =>
     value.replace(/[/\\:*?"<>|]/g, "-").trim();

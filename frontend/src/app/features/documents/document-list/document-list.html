@@ -227,12 +227,7 @@
           <!-- Version & Format -->
           <td>
             <div
-              style="
-                display: flex;
-                flex-direction: column;
-                align-items: flex-start;
-                gap: 0.25rem;
-              "
+              style="display: flex; flex-direction: column; align-items: flex-start; gap: 0.25rem"
             >
               <span class="doc-version">{{ formatVersion(doc.version) }}</span>
               @if (getDisplayFormat(doc) === 'DOCS') {
@@ -1066,7 +1061,7 @@
         ></i>
         <span>
           Al aprobar este borrador, se generará el PDF oficial, se bloqueará la edición en Google
-          Docs y se archivarán las copias .pdf y .docx en Google Drive.
+          Docs y se archivará el PDF oficial en solo lectura en Google Drive.
         </span>
       </div>
     }

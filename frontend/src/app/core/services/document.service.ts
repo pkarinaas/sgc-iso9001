@@ -92,9 +92,10 @@ export interface ApproveGoogleDocResult {
   status: DocumentStatus;
   file_url: string;
   drive_file_id: string;
-  docx_drive_file_id: string;
+  docx_drive_file_id?: string | null;
   pdf_drive_name: string;
-  docx_drive_name: string;
+  docx_drive_name?: string | null;
+  pdf_read_only_applied?: boolean;
   read_only_applied: boolean;
   permissions_downgraded: number;
   warnings: string[];
@@ -619,9 +620,9 @@ export class DocumentService {
 
   /**
    * Approves a `REVIEWED` Google Docs (`DOCX`) draft by invoking the `approve-google-doc`
-   * Supabase Edge Function, which exports the official PDF and `.docx` snapshot, uploads
-   * the PDF to Storage, backs up both files in Google Drive, locks the draft to read-only,
-   * and atomically updates the document record to `'APPROVED'`.
+   * Supabase Edge Function, which exports the official PDF, uploads it to Storage,
+   * archives a read-only PDF backup in Google Drive, locks the original Google Doc to
+   * read-only, and atomically updates the document record to `'APPROVED'`.
    *
    * @param documentId - Positive integer ID of the document to approve.
    * @returns Structured approval and backup outcome from `approve-google-doc`.
